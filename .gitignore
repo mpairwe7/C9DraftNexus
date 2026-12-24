@@ -25,6 +25,7 @@ backend/data/raw/*.json
 # Database WAL & local temp DB artifacts
 *.duckdb.wal
 *.duckdb.tmp
+backend/data/aggregates/*.duckdb
 
 # Environment & deployment
 .env
