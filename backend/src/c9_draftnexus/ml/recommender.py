@@ -6,6 +6,8 @@ import time
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import brier_score_loss
+from sklearn.model_selection import StratifiedKFold
 
 from c9_draftnexus.analytics.store import AnalyticsStore, ChampionAgg, confidence_tier
 from c9_draftnexus.catalog import CHAMPION_BY_ID, Role
@@ -88,6 +90,7 @@ class DraftRecommender:
         self._store = store
         self._model: LogisticRegression | None = None
         self._champ_base_wr: dict[str, float] = {}
+        self.cv_brier_score: float | None = None
         self._fit_win_model()
 
     def _fit_win_model(self) -> None:
@@ -98,7 +101,22 @@ class DraftRecommender:
 
         if len(games) < 12:
             self._model = None
+            self.cv_brier_score = None
             return
+
+        total_picks: dict[str, int] = {}
+        total_wins: dict[str, int] = {}
+        for g in games:
+            blue_picks = g["blue_picks"]
+            red_picks = g["red_picks"]
+            assert isinstance(blue_picks, list) and isinstance(red_picks, list)
+            blue_won = 1 if g["winner_team_id"] == g["blue_team_id"] else 0
+            for cid in blue_picks:
+                total_picks[cid] = total_picks.get(cid, 0) + 1
+                total_wins[cid] = total_wins.get(cid, 0) + blue_won
+            for cid in red_picks:
+                total_picks[cid] = total_picks.get(cid, 0) + 1
+                total_wins[cid] = total_wins.get(cid, 0) + (1 - blue_won)
 
         x_rows: list[list[float]] = []
         y_rows: list[int] = []
@@ -107,16 +125,60 @@ class DraftRecommender:
             red_picks = g["red_picks"]
             game_num = int(g["game_number"])
             assert isinstance(blue_picks, list) and isinstance(red_picks, list)
-            b_wr = float(np.mean([self._champ_base_wr.get(c, 0.5) for c in blue_picks])) if blue_picks else 0.5
-            r_wr = float(np.mean([self._champ_base_wr.get(c, 0.5) for c in red_picks])) if red_picks else 0.5
+            blue_won = 1 if g["winner_team_id"] == g["blue_team_id"] else 0
+            b_wr = (
+                float(
+                    np.mean(
+                        [
+                            _shrunk_win_rate(
+                                total_wins.get(c, 0) - blue_won,
+                                max(0, total_picks.get(c, 0) - 1),
+                            )
+                            for c in blue_picks
+                        ]
+                    )
+                )
+                if blue_picks
+                else 0.5
+            )
+            r_wr = (
+                float(
+                    np.mean(
+                        [
+                            _shrunk_win_rate(
+                                total_wins.get(c, 0) - (1 - blue_won),
+                                max(0, total_picks.get(c, 0) - 1),
+                            )
+                            for c in red_picks
+                        ]
+                    )
+                )
+                if red_picks
+                else 0.5
+            )
             x_rows.append([b_wr - r_wr, (game_num - 1) / 4.0])
-            y_rows.append(1 if g["winner_team_id"] == g["blue_team_id"] else 0)
+            y_rows.append(blue_won)
 
         x_arr = np.array(x_rows, dtype=np.float64)
         y_arr = np.array(y_rows, dtype=np.int64)
         if len(set(y_arr.tolist())) < 2:
             self._model = None
+            self.cv_brier_score = None
             return
+
+        class_min = min(int(np.sum(y_arr == 0)), int(np.sum(y_arr == 1)))
+        n_splits = min(5, class_min)
+        if n_splits >= 2:
+            skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
+            oof_preds = np.zeros(len(y_arr), dtype=np.float64)
+            for train_idx, test_idx in skf.split(x_arr, y_arr):
+                fold_model = LogisticRegression(alpha=1.0, max_iter=500, random_state=42)
+                fold_model.fit(x_arr[train_idx], y_arr[train_idx])
+                oof_preds[test_idx] = fold_model.predict_proba(x_arr[test_idx])[:, 1]
+            self.cv_brier_score = round(float(brier_score_loss(y_arr, oof_preds)), 4)
+        else:
+            self.cv_brier_score = None
+
         model = LogisticRegression(alpha=1.0, max_iter=500, random_state=42)
         model.fit(x_arr, y_arr)
         self._model = model
@@ -159,6 +221,7 @@ class DraftRecommender:
             deltaFromNeutral=round(blue_prob - 0.5, 4),
             sampleSize=sample_size,
             modelSource=model_source,
+            cvBrierScore=self.cv_brier_score,
         )
 
     def recommend(

@@ -88,13 +88,14 @@ def _get_services(request: Request) -> tuple[AnalyticsStore, DraftRecommender, G
 
 @router.get("/health")
 def health(request: Request) -> dict[str, object]:
-    store, _, grid_client = _get_services(request)
+    store, recommender, grid_client = _get_services(request)
     return {
         "status": "ok",
         "champions": len(store.list_champions()),
         "teams": len(store.list_teams()),
         "gridConfigured": grid_client.is_configured,
         "mode": "grid_live" if grid_client.is_configured else "demo_aggregates",
+        "modelCvBrierScore": recommender.cv_brier_score,
     }
 
 

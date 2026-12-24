@@ -7,6 +7,7 @@ import {
 import rawSnapshot from "./demoSnapshot.json" with { type: "json" };
 import type {
   ChampionMeta,
+  ChampionPrior,
   ConfidenceTier,
   DemoSnapshotPayload,
   ExportBriefResponse,
@@ -25,6 +26,39 @@ const CHAMP_META = new Map<string, ChampionMeta>(
   DEMO_SNAPSHOT.championCatalog.map((c) => [c.championId, c]),
 );
 
+const SYNERGY_PAIRS: Record<string, string[]> = {
+  engage: ["teamfight", "dive", "follow-up", "pick"],
+  poke: ["siege", "disengage", "safe", "prio"],
+  protect: ["hypercarry", "peel", "scaling", "enchanter"],
+  pick: ["global", "mobility", "burst", "early"],
+};
+
+const COUNTER_EDGES: Record<string, string[]> = {
+  "anti-dash": ["dive", "mobility", "assassin"],
+  "anti-dive": ["dive", "engage", "bruiser"],
+  "anti-ap": ["ap", "control", "burst"],
+  "anti-poke": ["poke", "siege"],
+  lane: ["scaling", "hypercarry"],
+};
+
+const EMPTY_PRIOR: ChampionPrior = {
+  globalPicks: 0,
+  globalWins: 0,
+  globalBans: 0,
+  teamPicks: 0,
+  teamWins: 0,
+  teamBans: 0,
+  oppPicks: 0,
+  oppWins: 0,
+  oppBans: 0,
+  bluePicks: 0,
+  blueWins: 0,
+  redPicks: 0,
+  redWins: 0,
+  comfortGames: 0,
+  comfortWinRate: 0.5,
+};
+
 function shrunk(wins: number, games: number, priorP = 0.5, priorN = 6): number {
   return (wins + priorP * priorN) / (games + priorN);
 }
@@ -35,6 +69,70 @@ function tier(n: number): ConfidenceTier {
   return "low";
 }
 
+function tagDelta(
+  candidateId: string,
+  allyPicks: readonly string[],
+  enemyPicks: readonly string[],
+): { syn: number; cnt: number } {
+  const cTags = new Set(CHAMP_META.get(candidateId)?.tags ?? []);
+  const allyTags = new Set<string>();
+  for (const a of allyPicks) {
+    for (const t of CHAMP_META.get(a)?.tags ?? []) allyTags.add(t);
+  }
+  const enemyTags = new Set<string>();
+  for (const e of enemyPicks) {
+    for (const t of CHAMP_META.get(e)?.tags ?? []) enemyTags.add(t);
+  }
+
+  let synHits = 0;
+  for (const [src, targets] of Object.entries(SYNERGY_PAIRS)) {
+    const cHasTarget = targets.some((t) => cTags.has(t));
+    const allyHasTarget = targets.some((t) => allyTags.has(t));
+    if ((cTags.has(src) && allyHasTarget) || (allyTags.has(src) && cHasTarget)) {
+      synHits += 1;
+    }
+  }
+  let cntHits = 0;
+  for (const [src, targets] of Object.entries(COUNTER_EDGES)) {
+    if (cTags.has(src) && targets.some((t) => enemyTags.has(t))) {
+      cntHits += 1;
+    }
+  }
+  return {
+    syn: Math.round(Math.min(0.06, synHits * 0.014) * 10000) / 10000,
+    cnt: Math.round(Math.min(0.06, cntHits * 0.016) * 10000) / 10000,
+  };
+}
+
+function lookupPriors(opponentId: string, side: "ALL" | "BLUE" | "RED"): Record<string, ChampionPrior> {
+  return (
+    DEMO_SNAPSHOT.championPriorsByOpponentSide?.[opponentId]?.[side] ??
+    DEMO_SNAPSHOT.championPriorsByOpponentSide?.TL?.[side] ??
+    DEMO_SNAPSHOT.championPriors
+  );
+}
+
+export function estimateBlueWinProbFromPicks(
+  bluePicks: readonly string[],
+  redPicks: readonly string[],
+  opponentId = "TL",
+): number {
+  const priors = lookupPriors(opponentId, "ALL");
+  const blueVals = bluePicks.map((id) => {
+    const p = priors[id];
+    return p ? shrunk(p.globalWins, p.globalPicks) : 0.5;
+  });
+  const redVals = redPicks.map((id) => {
+    const p = priors[id];
+    return p ? shrunk(p.globalWins, p.globalPicks) : 0.5;
+  });
+  const bAvg = blueVals.length ? blueVals.reduce((a, b) => a + b, 0) / blueVals.length : 0.5;
+  const rAvg = redVals.length ? redVals.reduce((a, b) => a + b, 0) / redVals.length : 0.5;
+  const logit = 0.14 + (bAvg - rAvg) * 5.2;
+  const rawBlue = 1 / (1 + Math.exp(-logit));
+  return Math.round(Math.max(0.05, Math.min(0.95, rawBlue)) * 10000) / 10000;
+}
+
 export function getSnapshotLolScouting(
   teamId: string,
   opponentId: string,
@@ -42,9 +140,10 @@ export function getSnapshotLolScouting(
   gameNumber: number | null,
   patchWindow: string,
 ): LolScoutingResponse {
-  const base =
-    DEMO_SNAPSHOT.lolScoutingByOpponent[opponentId] ??
-    DEMO_SNAPSHOT.lolScoutingByOpponent.TL;
+  const sideMap =
+    DEMO_SNAPSHOT.lolScoutingByOpponentSide?.[opponentId] ??
+    DEMO_SNAPSHOT.lolScoutingByOpponentSide?.TL;
+  const base = sideMap?.[side] ?? DEMO_SNAPSHOT.lolScoutingByOpponent[opponentId];
   if (!base) {
     return {
       teamId,
@@ -67,7 +166,7 @@ export function getSnapshotLolScouting(
     side,
     gameNumber,
     patchWindow,
-    evidenceNote: `Static demo snapshot for ${opponentId} | ${side} | ${gameTag} | ${patchWindow} (base n=${base.totalSeriesGames} games).`,
+    evidenceNote: `Snapshot slice: ${opponentId} | ${side} | ${gameTag} | ${patchWindow} (n=${base.totalSeriesGames} games).`,
   };
 }
 
@@ -109,20 +208,10 @@ export function computeSnapshotRecommendations(
   const available = getAvailableChampions(state);
   const opponentId = targetTeamId === state.teamAId ? state.teamBId : state.teamAId;
   const activeSide = next?.side ?? "BLUE";
-
-  const blueVals = game.bluePicks.map((id) => {
-    const p = DEMO_SNAPSHOT.championPriors[id];
-    return p ? shrunk(p.globalWins, p.globalPicks) : 0.5;
-  });
-  const redVals = game.redPicks.map((id) => {
-    const p = DEMO_SNAPSHOT.championPriors[id];
-    return p ? shrunk(p.globalWins, p.globalPicks) : 0.5;
-  });
-  const bAvg = blueVals.length ? blueVals.reduce((a, b) => a + b, 0) / blueVals.length : 0.5;
-  const rAvg = redVals.length ? redVals.reduce((a, b) => a + b, 0) / redVals.length : 0.5;
-  const logit = 0.14 + (bAvg - rAvg) * 5.2;
-  const rawBlue = 1 / (1 + Math.exp(-logit));
-  const blueWinProb = Math.round(Math.max(0.05, Math.min(0.95, rawBlue)) * 10000) / 10000;
+  const oppSide = activeSide === "BLUE" ? "RED" : "BLUE";
+  const evidenceSide = next?.action === "BAN" ? oppSide : activeSide;
+  const priors = lookupPriors(opponentId, evidenceSide);
+  const blueWinProb = estimateBlueWinProbFromPicks(game.bluePicks, game.redPicks, opponentId);
 
   if (!next || available.length === 0) {
     return {
@@ -136,6 +225,7 @@ export function computeSnapshotRecommendations(
         deltaFromNeutral: Math.round((blueWinProb - 0.5) * 10000) / 10000,
         sampleSize: DEMO_SNAPSHOT.initialRecommendations.winProb.sampleSize,
         modelSource: "snapshot_empirical_bayes",
+        cvBrierScore: DEMO_SNAPSHOT.modelCvBrierScore ?? null,
       },
       recommendations: [],
       availableCount: available.length,
@@ -146,29 +236,14 @@ export function computeSnapshotRecommendations(
   }
 
   const allyPicks = next.side === "BLUE" ? game.bluePicks : game.redPicks;
-  const filledRoles = new Set<Role>(
-    allyPicks.map((id) => CHAMP_META.get(id)?.role ?? "MID"),
-  );
+  const enemyPicks = next.side === "BLUE" ? game.redPicks : game.bluePicks;
+  const filledRoles = new Set<Role>(allyPicks.map((id) => CHAMP_META.get(id)?.role ?? "MID"));
+  const totalGames = Math.max(1, DEMO_SNAPSHOT.initialRecommendations.winProb.sampleSize);
 
   const items: RecommendationItem[] = available.map((cid) => {
     const meta = CHAMP_META.get(cid);
     const role: Role = meta?.role ?? "MID";
-    const prior = DEMO_SNAPSHOT.championPriors[cid] ?? {
-      globalPicks: 0,
-      globalWins: 0,
-      globalBans: 0,
-      teamPicks: 0,
-      teamWins: 0,
-      oppPicks: 0,
-      oppWins: 0,
-      oppBans: 0,
-      bluePicks: 0,
-      blueWins: 0,
-      redPicks: 0,
-      redWins: 0,
-      comfortGames: 0,
-      comfortWinRate: 0.5,
-    };
+    const prior = priors[cid] ?? EMPTY_PRIOR;
     const baseWr = shrunk(prior.globalWins, prior.globalPicks);
     const sidePicks = next.side === "BLUE" ? prior.bluePicks : prior.redPicks;
     const sideWins = next.side === "BLUE" ? prior.blueWins : prior.redWins;
@@ -176,10 +251,8 @@ export function computeSnapshotRecommendations(
     const oppWr = shrunk(prior.oppWins, prior.oppPicks, baseWr);
     const teamWr = shrunk(prior.teamWins, prior.teamPicks, baseWr);
     const comfortHit = Math.min(1, (prior.comfortGames / 6) * 0.65 + prior.comfortWinRate * 0.35);
-    const totalGames = Math.max(1, DEMO_SNAPSHOT.initialRecommendations.winProb.sampleSize);
     const propensity = Math.min(1, prior.oppPicks / Math.max(3, totalGames * 0.16));
-    const oppSide = next.side === "BLUE" ? "RED" : "BLUE";
-    const evidenceSide = next.action === "BAN" ? oppSide : next.side;
+    const { syn, cnt } = tagDelta(cid, allyPicks, enemyPicks);
     const n = next.action === "BAN" ? prior.oppPicks : prior.teamPicks;
 
     let winDelta: number;
@@ -188,13 +261,13 @@ export function computeSnapshotRecommendations(
     if (next.action === "BAN") {
       winDelta = (oppWr - 0.5) * 0.65 + (baseWr - 0.5) * 0.35;
       const oppThreat = propensity * 0.42 + Math.max(0, oppWr - 0.46) * 0.9;
-      score = winDelta * 90 + oppThreat * 24 - (prior.comfortGames >= 4 ? 2.2 : 0);
-      rationale = `Snapshot ban priority vs ${opponentId} (propensity ${Math.round(propensity * 100)}%, opp WR ${(oppWr * 100).toFixed(1)}%, n=${n}).`;
+      score = winDelta * 90 + oppThreat * 24 + cnt * 35 - (prior.comfortGames >= 4 ? 2.2 : 0);
+      rationale = `Denies ${opponentId} ${evidenceSide} priority (propensity ${Math.round(propensity * 100)}%, opp WR ${(oppWr * 100).toFixed(1)}%, n=${n}).`;
     } else {
       const roleFit = filledRoles.has(role) ? -0.14 : 0;
-      winDelta = teamWr * 0.55 + sideWr * 0.45 - 0.5 + roleFit * 0.15;
+      winDelta = teamWr * 0.55 + sideWr * 0.45 - 0.5 + syn + cnt + roleFit * 0.15;
       score = winDelta * 100 + comfortHit * 14 + propensity * 3.5 + roleFit * 45;
-      rationale = `Snapshot ${role} fit for ${next.teamId} (comfort ${Math.round(comfortHit * 100)}%, side WR ${(sideWr * 100).toFixed(1)}%).`;
+      rationale = `${role} fit for ${next.teamId}; comfort ${Math.round(comfortHit * 100)}%, side WR ${(sideWr * 100).toFixed(1)}%, syn +${(syn * 100).toFixed(1)}%, cnt +${(cnt * 100).toFixed(1)}%.`;
     }
 
     return {
@@ -206,8 +279,8 @@ export function computeSnapshotRecommendations(
       winDelta: Math.round(winDelta * 10000) / 10000,
       comfortHit: Math.round(comfortHit * 1000) / 1000,
       propensity: Math.round(propensity * 1000) / 1000,
-      synergyBonus: 0,
-      counterBonus: 0,
+      synergyBonus: syn,
+      counterBonus: cnt,
       sampleSize: n,
       confidenceTier: tier(n),
       rationale,
@@ -221,8 +294,8 @@ export function computeSnapshotRecommendations(
         sampleSize: n,
         wins: next.action === "BAN" ? prior.oppWins : prior.teamWins,
         picks: next.action === "BAN" ? prior.oppPicks : prior.teamPicks,
-        bans: next.action === "BAN" ? prior.oppBans : 0,
-        note: `Offline snapshot mode | ${evidenceSide} | All games | ${patchWindow}`,
+        bans: next.action === "BAN" ? prior.oppBans : (prior.teamBans ?? 0),
+        note: `Offline snapshot slice | ${evidenceSide} | All games | ${patchWindow}`,
       },
     };
   });
@@ -239,6 +312,7 @@ export function computeSnapshotRecommendations(
       deltaFromNeutral: Math.round((blueWinProb - 0.5) * 10000) / 10000,
       sampleSize: DEMO_SNAPSHOT.initialRecommendations.winProb.sampleSize,
       modelSource: "snapshot_empirical_bayes",
+      cvBrierScore: DEMO_SNAPSHOT.modelCvBrierScore ?? null,
     },
     recommendations: items.slice(0, topK),
     availableCount: available.length,
@@ -255,7 +329,13 @@ export function computeSnapshotSimulation(state: DraftSeriesState, iterations = 
     s = (1664525 * s + 1013904223) >>> 0;
     return s / 0x100000000;
   };
+  const game = getCurrentGame(state);
   const locked = new Set(state.fearlessLockouts.map((e) => e.championId));
+  const priors = lookupPriors(state.teamBId, "ALL");
+  const oppComfort = DEMO_SNAPSHOT.opponentComfortGames?.[state.teamBId] ?? {};
+
+  let aComfortRemaining = 0;
+  let bComfortRemaining = 0;
   const roleStress = ROLES.map((role) => {
     const inRole = state.championPool.filter((id) => (CHAMP_META.get(id)?.role ?? "MID") === role);
     const rem = inRole.filter((id) => !locked.has(id)).length;
@@ -265,6 +345,11 @@ export function computeSnapshotSimulation(state: DraftSeriesState, iterations = 
     const teamBLocked = state.fearlessLockouts.filter(
       (e) => e.pickedByTeamId === state.teamBId && (CHAMP_META.get(e.championId)?.role ?? "MID") === role,
     ).length;
+    for (const cid of inRole) {
+      if (locked.has(cid)) continue;
+      if ((priors[cid]?.comfortGames ?? 0) >= 2) aComfortRemaining += 1;
+      if ((oppComfort[cid] ?? 0) >= 2) bComfortRemaining += 1;
+    }
     return {
       role,
       teamALocked,
@@ -274,15 +359,31 @@ export function computeSnapshotSimulation(state: DraftSeriesState, iterations = 
     };
   });
 
+  const blueWinProb = estimateBlueWinProbFromPicks(game.bluePicks, game.redPicks, state.teamBId);
+  const teamAIsBlue = game.blueTeamId === state.teamAId;
+  const currentAWinProb = teamAIsBlue ? blueWinProb : 1 - blueWinProb;
+  const poolEdge = Math.max(-0.08, Math.min(0.08, (aComfortRemaining - bComfortRemaining) * 0.008));
+
   const counts: Record<string, number> = { "3-0": 0, "3-1": 0, "3-2": 0, "2-3": 0, "1-3": 0, "0-3": 0 };
   let aWinsTotal = 0;
   let totalGames = 0;
   for (let i = 0; i < iterations; i += 1) {
     let aw = state.teamAWins;
     let bw = state.teamBWins;
+    let firstGame = true;
+    let blueIsA = teamAIsBlue;
     while (aw < 3 && bw < 3) {
-      if (rng() < 0.52) aw += 1;
+      let pA: number;
+      if (firstGame && !game.completed) {
+        pA = currentAWinProb;
+        firstGame = false;
+      } else {
+        const sideBump = blueIsA ? 0.03 : -0.03;
+        pA = Math.max(0.15, Math.min(0.85, 0.5 + sideBump + poolEdge + (rng() * 0.12 - 0.06)));
+      }
+      if (rng() < pA) aw += 1;
       else bw += 1;
+      blueIsA = !blueIsA;
     }
     const key = `${aw}-${bw}`;
     counts[key] = (counts[key] ?? 0) + 1;
