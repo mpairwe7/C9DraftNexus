@@ -1,0 +1,205 @@
+import { Check, Copy, Download, X } from "lucide-react";
+import { useState } from "react";
+import { exportCoachBrief } from "./api/client.ts";
+import type { ExportBriefResponse } from "./api/types.ts";
+import { ChampionPoolGrid } from "./components/ChampionPoolGrid.tsx";
+import { DraftBoard } from "./components/DraftBoard.tsx";
+import { FearlessVault } from "./components/FearlessVault.tsx";
+import { HeaderBar } from "./components/HeaderBar.tsx";
+import { RecommendationsPanel } from "./components/RecommendationsPanel.tsx";
+import { ScoutingMatrix } from "./components/ScoutingMatrix.tsx";
+import { SeriesSimulator } from "./components/SeriesSimulator.tsx";
+import { ValorantScoutingView } from "./components/ValorantScoutingView.tsx";
+import {
+  useLolScoutingQuery,
+  useRecommendationsQuery,
+  useSimulationQuery,
+  useValorantScoutingQuery,
+} from "./hooks/useDraftApi.ts";
+import { useDraftStore } from "./store/draftStore.ts";
+
+function downloadTextFile(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function App() {
+  const store = useDraftStore();
+  const [simSeed, setSimSeed] = useState(42);
+  const [brief, setBrief] = useState<ExportBriefResponse | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const recsQuery = useRecommendationsQuery(store.series, store.patchWindow);
+  const lolScoutQuery = useLolScoutingQuery(
+    store.opponentId,
+    store.scoutingSide,
+    null,
+    store.patchWindow,
+  );
+  const valScoutQuery = useValorantScoutingQuery(
+    store.valorantOpponentId,
+    store.valorantMap,
+  );
+  const simQuery = useSimulationQuery(store.series, store.patchWindow, simSeed);
+
+  async function handleExportBrief() {
+    setExporting(true);
+    try {
+      const res = await exportCoachBrief(
+        store.series,
+        "CLOUD9",
+        store.patchWindow,
+        store.activeTitle,
+        store.valorantMap,
+      );
+      setBrief(res.data);
+      store.setTelemetry(res.source, res.latencyMs);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleCopyMarkdown() {
+    if (!brief) return;
+    await navigator.clipboard?.writeText(brief.markdown);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  }
+
+  return (
+    <div className="min-h-screen bg-canvas text-ink">
+      <HeaderBar
+        activeTitle={store.activeTitle}
+        opponentId={store.opponentId}
+        valorantOpponentId={store.valorantOpponentId}
+        patchWindow={store.patchWindow}
+        dataSource={store.dataSource}
+        lastLatencyMs={store.lastLatencyMs}
+        onTitleChange={store.setActiveTitle}
+        onOpponentChange={store.setOpponent}
+        onValorantOpponentChange={store.setValorantOpponent}
+        onPatchChange={store.setPatchWindow}
+        onLaunchDemo={store.loadInstantDemo}
+        onReset={() => store.resetSeries()}
+        onExportBrief={handleExportBrief}
+        exporting={exporting}
+      />
+
+      <main className="mx-auto max-w-[1480px] space-y-4 px-4 py-4 lg:px-6">
+        {brief ? (
+          <section
+            aria-label="Exported coach brief"
+            className="rounded-lg border border-c9/40 bg-panel"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+              <h2 className="text-xs font-semibold text-ink">
+                Coach Brief Ready · {brief.filename}
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyMarkdown}
+                  className="inline-flex items-center gap-1 rounded border border-line bg-elevated px-2.5 py-1 text-xs text-ink hover:border-c9/60"
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {copied ? "Copied" : "Copy Markdown"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadTextFile(brief.filename, brief.markdown, "text/markdown")}
+                  className="inline-flex items-center gap-1 rounded bg-c9 px-2.5 py-1 text-xs font-semibold text-[#04131D] hover:bg-[#33C1F5]"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Download .md
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTextFile(
+                      brief.filename.replace(/\.md$/, ".json"),
+                      JSON.stringify(brief.payload, null, 2),
+                      "application/json",
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded border border-line bg-elevated px-2.5 py-1 text-xs text-ink hover:border-c9/60"
+                >
+                  Download .json
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close brief panel"
+                  onClick={() => setBrief(null)}
+                  className="rounded p-1 text-ink-muted hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <pre className="max-h-56 overflow-auto p-4 font-mono text-[11px] leading-relaxed text-ink-muted">
+              {brief.markdown}
+            </pre>
+          </section>
+        ) : null}
+
+        {store.activeTitle === "LOL" ? (
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+            <div className="space-y-4 xl:col-span-8">
+              <DraftBoard
+                series={store.series}
+                winProb={recsQuery.data?.data.winProb ?? null}
+                loadingRecs={recsQuery.isLoading}
+                lastError={store.lastError}
+                demoBanner={store.demoBanner}
+                onUndo={store.undo}
+                onSwapSides={store.swapSides}
+                onCompleteGame={store.completeGame}
+                onDismissError={store.clearError}
+              />
+              <ChampionPoolGrid
+                series={store.series}
+                onSelectChampion={store.applyAction}
+              />
+              <ScoutingMatrix
+                data={lolScoutQuery.data?.data ?? null}
+                loading={lolScoutQuery.isLoading}
+                sideFilter={store.scoutingSide}
+                onSideChange={store.setScoutingSide}
+              />
+            </div>
+
+            <div className="space-y-4 xl:col-span-4">
+              <RecommendationsPanel
+                data={recsQuery.data?.data ?? null}
+                loading={recsQuery.isLoading}
+                onApply={store.applyAction}
+              />
+              <FearlessVault series={store.series} />
+              <SeriesSimulator
+                data={simQuery.data?.data ?? null}
+                loading={simQuery.isFetching}
+                onRerun={() => setSimSeed((prev) => prev + 1)}
+              />
+            </div>
+          </div>
+        ) : (
+          <ValorantScoutingView
+            data={valScoutQuery.data?.data ?? null}
+            loading={valScoutQuery.isLoading}
+            selectedMap={store.valorantMap}
+            onMapChange={store.setValorantMap}
+          />
+        )}
+      </main>
+    </div>
+  );
+}

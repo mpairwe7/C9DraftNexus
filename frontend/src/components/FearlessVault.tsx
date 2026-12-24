@@ -1,0 +1,78 @@
+import type { DraftSeriesState } from "@c9/draft-engine";
+import { Lock } from "lucide-react";
+import { DEMO_SNAPSHOT } from "../api/demoSnapshot.ts";
+
+const CHAMP_NAMES = new Map(
+  DEMO_SNAPSHOT.championCatalog.map((c) => [c.championId, c.displayName]),
+);
+
+interface FearlessVaultProps {
+  series: DraftSeriesState;
+}
+
+export function FearlessVault({ series }: FearlessVaultProps) {
+  const byGame = new Map<number, typeof series.fearlessLockouts>();
+  for (const entry of series.fearlessLockouts) {
+    const existing = byGame.get(entry.gameNumber) ?? [];
+    byGame.set(entry.gameNumber, [...existing, entry]);
+  }
+  const gameNumbers = [...byGame.keys()].sort((a, b) => a - b);
+
+  return (
+    <section
+      aria-label="Fearless lockout vault"
+      className="rounded-lg border border-line bg-panel"
+    >
+      <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Lock className="h-4 w-4 text-warn" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-ink">Fearless Lockout Vault</h2>
+        </div>
+        <span className="tabular-nums rounded border border-warn/40 bg-warn/10 px-2 py-0.5 text-[11px] font-medium text-warn">
+          {series.fearlessLockouts.length} / {series.championPool.length} locked
+        </span>
+      </div>
+
+      {gameNumbers.length === 0 ? (
+        <div className="px-4 py-6 text-xs text-ink-muted">
+          No mutual Fearless lockouts yet. Complete Game 1 to lock all 10 picked champions for the rest of this Bo5 series.
+        </div>
+      ) : (
+        <div className="divide-y divide-line">
+          {gameNumbers.map((gNum) => {
+            const entries = byGame.get(gNum) ?? [];
+            return (
+              <div key={gNum} className="px-4 py-3">
+                <div className="mb-2 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-ink">Game {gNum} Picks (Locked)</span>
+                  <span className="tabular-nums text-[11px] text-ink-subtle">
+                    n={entries.length}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {entries.map((entry) => (
+                    <span
+                      key={`${gNum}-${entry.championId}`}
+                      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] ${
+                        entry.pickedByTeamId === series.teamAId
+                          ? "border-c9/35 bg-c9/10 text-ink"
+                          : "border-red-side/35 bg-red-side/10 text-ink"
+                      }`}
+                    >
+                      <span className="font-medium">
+                        {CHAMP_NAMES.get(entry.championId) ?? entry.championId}
+                      </span>
+                      <span className="text-[10px] text-ink-muted">
+                        {entry.pickedByTeamId === "CLOUD9" ? "C9" : entry.pickedByTeamId}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
