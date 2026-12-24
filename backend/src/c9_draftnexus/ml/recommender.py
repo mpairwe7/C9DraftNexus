@@ -7,7 +7,7 @@ import time
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import StratifiedGroupKFold
 
 from c9_draftnexus.analytics.store import AnalyticsStore, ChampionAgg, confidence_tier
 from c9_draftnexus.catalog import CHAMPION_BY_ID, Role
@@ -85,102 +85,127 @@ def _tag_delta(candidate_id: str, ally_picks: list[str], enemy_picks: list[str])
     return round(min(0.06, syn_hits * 0.014), 4), round(min(0.06, cnt_hits * 0.016), 4)
 
 
+def _build_fold_features(
+    games: list[dict[str, object]],
+    indices: list[int],
+    picks_map: dict[str, int],
+    wins_map: dict[str, int],
+    leave_one_out: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    x_rows: list[list[float]] = []
+    y_rows: list[int] = []
+    for idx in indices:
+        g = games[idx]
+        blue_picks = g["blue_picks"]
+        red_picks = g["red_picks"]
+        game_num = int(g["game_number"])
+        assert isinstance(blue_picks, list) and isinstance(red_picks, list)
+        blue_won = 1 if g["winner_team_id"] == g["blue_team_id"] else 0
+        sub_b = blue_won if leave_one_out else 0
+        sub_r = (1 - blue_won) if leave_one_out else 0
+        sub_n = 1 if leave_one_out else 0
+        b_wr = (
+            float(
+                np.mean(
+                    [
+                        _shrunk_win_rate(wins_map.get(c, 0) - sub_b, max(0, picks_map.get(c, 0) - sub_n))
+                        for c in blue_picks
+                    ]
+                )
+            )
+            if blue_picks
+            else 0.5
+        )
+        r_wr = (
+            float(
+                np.mean(
+                    [
+                        _shrunk_win_rate(wins_map.get(c, 0) - sub_r, max(0, picks_map.get(c, 0) - sub_n))
+                        for c in red_picks
+                    ]
+                )
+            )
+            if red_picks
+            else 0.5
+        )
+        x_rows.append([b_wr - r_wr, (game_num - 1) / 4.0])
+        y_rows.append(blue_won)
+    return np.array(x_rows, dtype=np.float64), np.array(y_rows, dtype=np.int64)
+
+
+def _sum_champ_outcomes(
+    games: list[dict[str, object]],
+    indices: list[int],
+) -> tuple[dict[str, int], dict[str, int]]:
+    picks_map: dict[str, int] = {}
+    wins_map: dict[str, int] = {}
+    for idx in indices:
+        g = games[idx]
+        blue_picks = g["blue_picks"]
+        red_picks = g["red_picks"]
+        assert isinstance(blue_picks, list) and isinstance(red_picks, list)
+        blue_won = 1 if g["winner_team_id"] == g["blue_team_id"] else 0
+        for cid in blue_picks:
+            picks_map[cid] = picks_map.get(cid, 0) + 1
+            wins_map[cid] = wins_map.get(cid, 0) + blue_won
+        for cid in red_picks:
+            picks_map[cid] = picks_map.get(cid, 0) + 1
+            wins_map[cid] = wins_map.get(cid, 0) + (1 - blue_won)
+    return picks_map, wins_map
+
+
 class DraftRecommender:
     def __init__(self, store: AnalyticsStore) -> None:
         self._store = store
         self._model: LogisticRegression | None = None
-        self._champ_base_wr: dict[str, float] = {}
         self.cv_brier_score: float | None = None
         self._fit_win_model()
 
     def _fit_win_model(self) -> None:
         games = self._store.get_training_games()
-        _, broad = self._store.get_champion_features("CLOUD9", "TL", "ALL", None, "14.22-14.24")
-        for cid, agg in broad.items():
-            self._champ_base_wr[cid] = _shrunk_win_rate(agg.global_wins, agg.global_picks)
-
         if len(games) < 12:
             self._model = None
             self.cv_brier_score = None
             return
 
-        total_picks: dict[str, int] = {}
-        total_wins: dict[str, int] = {}
-        for g in games:
-            blue_picks = g["blue_picks"]
-            red_picks = g["red_picks"]
-            assert isinstance(blue_picks, list) and isinstance(red_picks, list)
-            blue_won = 1 if g["winner_team_id"] == g["blue_team_id"] else 0
-            for cid in blue_picks:
-                total_picks[cid] = total_picks.get(cid, 0) + 1
-                total_wins[cid] = total_wins.get(cid, 0) + blue_won
-            for cid in red_picks:
-                total_picks[cid] = total_picks.get(cid, 0) + 1
-                total_wins[cid] = total_wins.get(cid, 0) + (1 - blue_won)
-
-        x_rows: list[list[float]] = []
-        y_rows: list[int] = []
-        for g in games:
-            blue_picks = g["blue_picks"]
-            red_picks = g["red_picks"]
-            game_num = int(g["game_number"])
-            assert isinstance(blue_picks, list) and isinstance(red_picks, list)
-            blue_won = 1 if g["winner_team_id"] == g["blue_team_id"] else 0
-            b_wr = (
-                float(
-                    np.mean(
-                        [
-                            _shrunk_win_rate(
-                                total_wins.get(c, 0) - blue_won,
-                                max(0, total_picks.get(c, 0) - 1),
-                            )
-                            for c in blue_picks
-                        ]
-                    )
-                )
-                if blue_picks
-                else 0.5
-            )
-            r_wr = (
-                float(
-                    np.mean(
-                        [
-                            _shrunk_win_rate(
-                                total_wins.get(c, 0) - (1 - blue_won),
-                                max(0, total_picks.get(c, 0) - 1),
-                            )
-                            for c in red_picks
-                        ]
-                    )
-                )
-                if red_picks
-                else 0.5
-            )
-            x_rows.append([b_wr - r_wr, (game_num - 1) / 4.0])
-            y_rows.append(blue_won)
-
-        x_arr = np.array(x_rows, dtype=np.float64)
-        y_arr = np.array(y_rows, dtype=np.int64)
-        if len(set(y_arr.tolist())) < 2:
+        y_all = np.array(
+            [1 if g["winner_team_id"] == g["blue_team_id"] else 0 for g in games],
+            dtype=np.int64,
+        )
+        groups = np.array([str(g["series_id"]) for g in games])
+        if len(set(y_all.tolist())) < 2:
             self._model = None
             self.cv_brier_score = None
             return
 
-        class_min = min(int(np.sum(y_arr == 0)), int(np.sum(y_arr == 1)))
-        n_splits = min(5, class_min)
+        unique_groups = len(set(groups.tolist()))
+        class_min = min(int(np.sum(y_all == 0)), int(np.sum(y_all == 1)))
+        n_splits = min(5, unique_groups, class_min)
         if n_splits >= 2:
-            skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
-            oof_preds = np.zeros(len(y_arr), dtype=np.float64)
-            for train_idx, test_idx in skf.split(x_arr, y_arr):
+            sgkf = StratifiedGroupKFold(n_splits=n_splits)
+            oof_preds = np.zeros(len(y_all), dtype=np.float64)
+            dummy_x = np.zeros((len(y_all), 1), dtype=np.float64)
+            for train_idx, test_idx in sgkf.split(dummy_x, y_all, groups):
+                train_list = train_idx.tolist()
+                test_list = test_idx.tolist()
+                f_picks, f_wins = _sum_champ_outcomes(games, train_list)
+                x_tr, y_tr = _build_fold_features(games, train_list, f_picks, f_wins, leave_one_out=True)
+                x_te, _ = _build_fold_features(games, test_list, f_picks, f_wins, leave_one_out=False)
+                if len(set(y_tr.tolist())) < 2:
+                    oof_preds[test_idx] = float(np.mean(y_tr))
+                    continue
                 fold_model = LogisticRegression(alpha=1.0, max_iter=500, random_state=42)
-                fold_model.fit(x_arr[train_idx], y_arr[train_idx])
-                oof_preds[test_idx] = fold_model.predict_proba(x_arr[test_idx])[:, 1]
-            self.cv_brier_score = round(float(brier_score_loss(y_arr, oof_preds)), 4)
+                fold_model.fit(x_tr, y_tr)
+                oof_preds[test_idx] = fold_model.predict_proba(x_te)[:, 1]
+            self.cv_brier_score = round(float(brier_score_loss(y_all, oof_preds)), 4)
         else:
             self.cv_brier_score = None
 
+        all_indices = list(range(len(games)))
+        all_picks, all_wins = _sum_champ_outcomes(games, all_indices)
+        x_full, y_full = _build_fold_features(games, all_indices, all_picks, all_wins, leave_one_out=True)
         model = LogisticRegression(alpha=1.0, max_iter=500, random_state=42)
-        model.fit(x_arr, y_arr)
+        model.fit(x_full, y_full)
         self._model = model
 
     def _estimate_win_prob(

@@ -19,7 +19,7 @@ Full Bo5 Fearless Draft transforms pro League of Legends preparation: coaches ca
 
 ## What It Does
 - **Pure Deterministic Bo5 Fearless Engine**: Zero-dependency TypeScript state machine (`@c9/draft-engine`) mirrored semantically in Python (`draft_engine.py`), verified by shared cross-language vectors and 100-series seeded fuzz tests.
-- **Evidence-First Draft Recommender & Sparring**: Strictly filters legal candidates, scores `BAN` actions against the opponent's opposite side, matches `sampleSize == evidence.picks`, tags confidence tiers via empirical-Bayes shrinkage, and exposes 5-fold stratified CV Brier calibration (`0.2525` on the 204-game demo corpus).
+- **Evidence-First Draft Recommender & Sparring**: Strictly filters legal candidates, scores `BAN` actions against the opponent's opposite side, matches `sampleSize == evidence.picks`, tags confidence tiers via empirical-Bayes shrinkage, and reports honest leak-free 5-fold `StratifiedGroupKFold` (grouped by `series_id`) Brier evaluation (`0.2555` vs `0.2500` coin-flip baseline on the 204-game synthetic demo corpus — ready to calibrate on real GRID match histories).
 - **Dual-Title VALORANT Scouting**: 7 distinct map floorplan schematics (`Ascent`, `Bind`, `Haven`, `Lotus`, `Sunset`, `Abyss`, `Pearl`), Operator sightline heatmaps, utility efficiency deltas vs league baseline, and an automated **Cloud9 Anti-Strat Playbook**.
 - **Zero-Friction Streaming ETL & Snapshot Fallback**: Constant-format `.jsonl.zst` streaming decompression via `zstandard`, idempotent chunked DuckDB upserts, ZSTD-compressed Parquet aggregates, and automatic client-side `Snapshot Mode` parity when no backend is reachable.
 

@@ -1,4 +1,4 @@
-import { getCurrentGame } from "@c9/draft-engine";
+import { getCurrentGame, getNextStep } from "@c9/draft-engine";
 import { Check, Copy, Download, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { exportCoachBrief } from "./api/client.ts";
@@ -63,11 +63,26 @@ export function App() {
       const inField =
         target?.tagName === "INPUT" ||
         target?.tagName === "TEXTAREA" ||
-        target?.tagName === "SELECT";
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !inField) {
+        target?.tagName === "SELECT" ||
+        target?.isContentEditable;
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "z" &&
+        !inField &&
+        useDraftStore.getState().activeTitle === "LOL"
+      ) {
         e.preventDefault();
         useDraftStore.getState().undo();
-      } else if (e.key === "/" && !inField && useDraftStore.getState().activeTitle === "LOL") {
+      } else if (
+        e.key === "/" &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !inField &&
+        useDraftStore.getState().activeTitle === "LOL"
+      ) {
         e.preventDefault();
         document.getElementById("champion-search")?.focus();
       } else if (e.key === "Escape") {
@@ -95,12 +110,21 @@ export function App() {
   const simQuery = useSimulationQuery(store.series, store.patchWindow, simSeed, isLol);
 
   function handleAiStep() {
-    const topRec =
-      recsQuery.data?.data.recommendations[0] ??
-      computeSnapshotRecommendations(store.series, "CLOUD9", store.patchWindow, 1)
-        .recommendations[0];
+    const state = useDraftStore.getState().series;
+    const game = getCurrentGame(state);
+    const nextStep = getNextStep(state);
+    const cached = recsQuery.data?.data;
+    const cacheMatches =
+      !recsQuery.isPlaceholderData &&
+      cached &&
+      nextStep !== null &&
+      cached.nextStepIndex === game.actions.length &&
+      cached.nextTeamId === nextStep.teamId;
+    const topRec = cacheMatches
+      ? cached.recommendations[0]
+      : computeSnapshotRecommendations(state, "CLOUD9", store.patchWindow, 1).recommendations[0];
     if (topRec) {
-      store.applyAction(topRec.championId);
+      useDraftStore.getState().applyAction(topRec.championId);
     }
   }
 

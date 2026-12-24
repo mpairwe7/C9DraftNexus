@@ -234,18 +234,22 @@ export function DraftBoard({
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2.5 text-[10px]">
             <div className="flex gap-1">
-              {ROLES.map((r) => (
-                <span
-                  key={`br-${r}`}
-                  className={`rounded px-1.5 py-0.5 font-medium ${
-                    blueComp.filledRoles.has(r)
-                      ? "bg-c9/20 text-c9"
-                      : "bg-canvas text-ink-subtle"
-                  }`}
-                >
-                  {r}
-                </span>
-              ))}
+              {ROLES.map((r) => {
+                const filled = blueComp.filledRoles.has(r);
+                return (
+                  <span
+                    key={`br-${r}`}
+                    aria-label={`${game.blueTeamId} ${r} ${filled ? "filled" : "open"}`}
+                    className={`rounded border px-1.5 py-0.5 font-medium ${
+                      filled
+                        ? "border-c9/50 bg-c9/20 text-c9"
+                        : "border-dashed border-line bg-canvas text-ink-subtle"
+                    }`}
+                  >
+                    {r}
+                  </span>
+                );
+              })}
             </div>
             {blueComp.topTags.length > 0 ? (
               <span className="capitalize text-ink-muted">
@@ -373,18 +377,22 @@ export function DraftBoard({
               <span />
             )}
             <div className="flex gap-1">
-              {ROLES.map((r) => (
-                <span
-                  key={`rr-${r}`}
-                  className={`rounded px-1.5 py-0.5 font-medium ${
-                    redComp.filledRoles.has(r)
-                      ? "bg-red-side/20 text-red-side"
-                      : "bg-canvas text-ink-subtle"
-                  }`}
-                >
-                  {r}
-                </span>
-              ))}
+              {ROLES.map((r) => {
+                const filled = redComp.filledRoles.has(r);
+                return (
+                  <span
+                    key={`rr-${r}`}
+                    aria-label={`${game.redTeamId} ${r} ${filled ? "filled" : "open"}`}
+                    className={`rounded border px-1.5 py-0.5 font-medium ${
+                      filled
+                        ? "border-red-side/50 bg-red-side/20 text-red-side"
+                        : "border-dashed border-line bg-canvas text-ink-subtle"
+                    }`}
+                  >
+                    {r}
+                  </span>
+                );
+              })}
             </div>
           </div>
         </div>

@@ -1,4 +1,5 @@
-import { Download, Play, RotateCcw, Shield, Wifi, WifiOff } from "lucide-react";
+import { Shield, Play, RotateCcw, Download, Wifi, WifiOff } from "lucide-react";
+import { useRef } from "react";
 import { DEMO_SNAPSHOT } from "../api/demoSnapshot.ts";
 import type { DataSourceMode, TitleMode } from "../api/types.ts";
 
@@ -35,6 +36,8 @@ export function HeaderBar({
   onExportBrief,
   exporting,
 }: HeaderBarProps) {
+  const lolTabRef = useRef<HTMLButtonElement | null>(null);
+  const valTabRef = useRef<HTMLButtonElement | null>(null);
   const lolOpponents = DEMO_SNAPSHOT.teams.filter(
     (t) => t.teamId !== "CLOUD9" && t.titles.includes("LOL"),
   );
@@ -67,11 +70,14 @@ export function HeaderBar({
             onKeyDown={(e) => {
               if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
                 e.preventDefault();
-                onTitleChange(activeTitle === "LOL" ? "VALORANT" : "LOL");
+                const nextTitle: TitleMode = activeTitle === "LOL" ? "VALORANT" : "LOL";
+                onTitleChange(nextTitle);
+                (nextTitle === "LOL" ? lolTabRef.current : valTabRef.current)?.focus();
               }
             }}
           >
             <button
+              ref={lolTabRef}
               id="tab-lol"
               type="button"
               role="tab"
@@ -88,6 +94,7 @@ export function HeaderBar({
               League of Legends
             </button>
             <button
+              ref={valTabRef}
               id="tab-valorant"
               type="button"
               role="tab"

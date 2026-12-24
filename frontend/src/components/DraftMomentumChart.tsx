@@ -68,16 +68,14 @@ export function DraftMomentumChart({ series, opponentId }: DraftMomentumChartPro
         </div>
         <div className="flex items-center gap-3 text-[11px] tabular-nums text-ink-muted">
           <span>
-            Swing{" "}
+            {game.blueTeamId} Swing{" "}
             <strong className={swing >= 0 ? "text-positive" : "text-red-side"}>
               {swing >= 0 ? `+${swing.toFixed(1)}%` : `${swing.toFixed(1)}%`}
             </strong>
           </span>
-          {DEMO_SNAPSHOT.modelCvBrierScore !== null ? (
-            <span className="rounded border border-line bg-elevated px-1.5 py-0.5">
-              5-fold Brier {DEMO_SNAPSHOT.modelCvBrierScore.toFixed(3)}
-            </span>
-          ) : null}
+          <span className="rounded border border-line bg-elevated px-1.5 py-0.5">
+            Heuristic curve
+          </span>
         </div>
       </div>
 
@@ -86,7 +84,7 @@ export function DraftMomentumChart({ series, opponentId }: DraftMomentumChartPro
           <AreaChart data={points} margin={{ top: 6, right: 8, left: -24, bottom: 0 }}>
             <CartesianGrid stroke="#24324A" strokeDasharray="3 3" vertical={false} />
             <XAxis dataKey="step" tick={{ fill: "#93A4BD", fontSize: 10 }} />
-            <YAxis domain={[20, 80]} tick={{ fill: "#93A4BD", fontSize: 10 }} unit="%" />
+            <YAxis domain={[5, 95]} tick={{ fill: "#93A4BD", fontSize: 10 }} unit="%" />
             <ReferenceLine y={50} stroke="#475569" strokeDasharray="4 4" />
             <Tooltip
               contentStyle={{
@@ -96,7 +94,10 @@ export function DraftMomentumChart({ series, opponentId }: DraftMomentumChartPro
                 fontSize: "12px",
                 color: "#E6EDF7",
               }}
-              formatter={(value: unknown) => [`${String(value)}%`, `${game.blueTeamId} Blue WR`]}
+              formatter={(value: unknown) => [
+                value !== undefined && value !== null ? `${String(value)}%` : "—",
+                `${game.blueTeamId} Blue WR`,
+              ]}
               labelFormatter={(_label: unknown, payload: readonly { payload?: { label?: string } }[]) =>
                 payload?.[0]?.payload?.label ?? ""
               }

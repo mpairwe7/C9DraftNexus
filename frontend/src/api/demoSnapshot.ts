@@ -160,13 +160,17 @@ export function getSnapshotLolScouting(
     };
   }
   const gameTag = gameNumber ? `G${gameNumber}` : "All Games";
+  const isFilteredPatch = patchWindow !== "14.22-14.24";
+  const patchLabel = isFilteredPatch
+    ? `14.22-14.24 aggregate (patch ${patchWindow} needs live API)`
+    : "14.22-14.24";
   return {
     ...base,
     teamId,
     side,
     gameNumber,
-    patchWindow,
-    evidenceNote: `Snapshot slice: ${opponentId} | ${side} | ${gameTag} | ${patchWindow} (n=${base.totalSeriesGames} games).`,
+    patchWindow: "14.22-14.24",
+    evidenceNote: `Snapshot slice: ${opponentId} | ${side} | ${gameTag} | ${patchLabel} (n=${base.totalSeriesGames} games).`,
   };
 }
 
@@ -240,6 +244,10 @@ export function computeSnapshotRecommendations(
   const filledRoles = new Set<Role>(allyPicks.map((id) => CHAMP_META.get(id)?.role ?? "MID"));
   const totalGames = Math.max(1, DEMO_SNAPSHOT.initialRecommendations.winProb.sampleSize);
 
+  const isFilteredPatch = patchWindow !== "14.22-14.24";
+  const patchSuffix = isFilteredPatch ? ` (14.22-14.24 agg; ${patchWindow} needs live API)` : "";
+  const filterSummary = `${next.side} · G${game.gameNumber} · 14.22-14.24${isFilteredPatch ? "*" : ""}`;
+
   const items: RecommendationItem[] = available.map((cid) => {
     const meta = CHAMP_META.get(cid);
     const role: Role = meta?.role ?? "MID";
@@ -290,12 +298,12 @@ export function computeSnapshotRecommendations(
         opponentId,
         side: evidenceSide,
         gameNumber: null,
-        patchWindow,
+        patchWindow: "14.22-14.24",
         sampleSize: n,
         wins: next.action === "BAN" ? prior.oppWins : prior.teamWins,
         picks: next.action === "BAN" ? prior.oppPicks : prior.teamPicks,
         bans: next.action === "BAN" ? prior.oppBans : (prior.teamBans ?? 0),
-        note: `Offline snapshot slice | ${evidenceSide} | All games | ${patchWindow}`,
+        note: `Offline snapshot slice | ${evidenceSide} | All games | 14.22-14.24${patchSuffix}`,
       },
     };
   });
@@ -317,7 +325,7 @@ export function computeSnapshotRecommendations(
     recommendations: items.slice(0, topK),
     availableCount: available.length,
     fearlessLockedCount: state.fearlessLockouts.length,
-    filterSummary: `${next.side} · G${game.gameNumber} · ${patchWindow}`,
+    filterSummary,
     computeMs: Math.round((performance.now() - started) * 100) / 100,
   };
 }

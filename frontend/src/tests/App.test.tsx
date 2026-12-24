@@ -43,7 +43,11 @@ describe("C9 DraftNexus UI", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("CHAMPION_FEARLESS_LOCKED");
 
     fireEvent.click(screen.getByRole("button", { name: /AI Step/i }));
-    expect(screen.getByText(/Step 4 \/ 20/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /AI Step/i }));
+    expect(screen.getByText(/Step 5 \/ 20/i)).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true, shiftKey: true });
+    expect(screen.getByText(/Step 5 \/ 20/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Auto-Fill Game/i }));
     expect(screen.getByText(/Game 3 draft complete/i)).toBeInTheDocument();
@@ -53,10 +57,11 @@ describe("C9 DraftNexus UI", () => {
       expect(screen.getByLabelText("Exported coach brief")).toBeInTheDocument();
     });
 
-    fireEvent.keyDown(screen.getByRole("tab", { name: "League of Legends" }), {
-      key: "ArrowRight",
-    });
+    const lolTab = screen.getByRole("tab", { name: "League of Legends" });
+    lolTab.focus();
+    fireEvent.keyDown(lolTab, { key: "ArrowRight" });
     await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "VALORANT" })).toHaveFocus();
       expect(screen.getByLabelText("Operator tendencies")).toBeInTheDocument();
       expect(screen.getByLabelText("Utility efficiency")).toBeInTheDocument();
       expect(screen.getByLabelText("Cloud9 anti-strat playbook")).toBeInTheDocument();

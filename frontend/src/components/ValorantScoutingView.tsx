@@ -151,6 +151,7 @@ export function ValorantScoutingView({
             <button
               key={m}
               type="button"
+              aria-pressed={selectedMap === m}
               onClick={() => onMapChange(m)}
               className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
                 selectedMap === m
@@ -187,11 +188,18 @@ export function ValorantScoutingView({
                 <div className="mb-1 font-semibold text-red-side">Operator Counter-Plan</div>
                 {op && topZone ? (
                   <p className="text-ink-muted tabular-nums">
-                    Smoke and flash <strong className="text-ink">{topZone.zone}</strong> on{" "}
-                    <strong className="text-ink">{op.preferredSide}</strong> halves —{" "}
-                    {op.playerName} ({op.agent}) takes{" "}
+                    Smoke and flash <strong className="text-ink">{topZone.zone}</strong>{" "}
+                    {op.preferredSide === "BOTH"
+                      ? "across Attack & Defense halves"
+                      : (
+                        <>
+                          on <strong className="text-ink">{op.preferredSide}</strong> halves
+                        </>
+                      )}{" "}
+                    — {op.playerName} ({op.agent}) takes{" "}
                     <strong className="text-ink">{(topZone.share * 100).toFixed(0)}%</strong> of
-                    Op sightlines (FK/FD {op.fkFdRatio.toFixed(2)}, n={op.roundsPlayed} rds).
+                    Op sightlines (FK/FD {op.fkFdRatio.toFixed(2)}, {op.opBuyRounds} buys / n=
+                    {op.roundsPlayed} rds).
                   </p>
                 ) : (
                   <p className="text-ink-subtle">Insufficient Operator samples on {selectedMap}.</p>
@@ -204,21 +212,21 @@ export function ValorantScoutingView({
                   <p className="text-ink-muted tabular-nums">
                     {activeMapStat.attackWinRate <= activeMapStat.defenseWinRate ? (
                       <>
-                        Prioritize <strong className="text-ink">Defense start</strong> or early
-                        Attack pressure: {data.opponentId} converts{" "}
+                        Prioritize <strong className="text-ink">Defense start</strong> to pressure{" "}
+                        {data.opponentId}&rsquo;s weaker Attack:{" "}
                         <strong className="text-ink">
                           {(activeMapStat.attackWinRate * 100).toFixed(1)}%
                         </strong>{" "}
-                        on Attack vs{" "}
+                        Attack WR vs{" "}
                         <strong className="text-ink">
                           {(activeMapStat.defenseWinRate * 100).toFixed(1)}%
                         </strong>{" "}
-                        on Defense (n={activeMapStat.mapsPlayed} maps).
+                        Defense WR (n={activeMapStat.mapsPlayed} maps).
                       </>
                     ) : (
                       <>
-                        Target <strong className="text-ink">retake / Defense setups</strong>:{" "}
-                        {data.opponentId} sits at{" "}
+                        Prioritize <strong className="text-ink">Attack start</strong> to exploit{" "}
+                        {data.opponentId}&rsquo;s weaker Defense:{" "}
                         <strong className="text-ink">
                           {(activeMapStat.defenseWinRate * 100).toFixed(1)}%
                         </strong>{" "}
@@ -237,14 +245,20 @@ export function ValorantScoutingView({
 
               <div className="p-4 text-xs">
                 <div className="mb-1 font-semibold text-positive">Utility Focus Call</div>
-                {weakestUtil && strongestUtil ? (
+                {weakestUtil && strongestUtil && weakestUtil.metric !== strongestUtil.metric ? (
                   <p className="text-ink-muted tabular-nums">
                     Press <strong className="text-ink">{weakestUtil.metric}</strong> (
                     {weakestUtil.delta >= 0 ? "+" : ""}
-                    {weakestUtil.delta.toFixed(1)}% vs league) while respecting{" "}
+                    {weakestUtil.delta.toFixed(1)} pp vs league) while respecting{" "}
                     <strong className="text-ink">{strongestUtil.metric}</strong> (
                     {strongestUtil.delta >= 0 ? "+" : ""}
-                    {strongestUtil.delta.toFixed(1)}%, n={weakestUtil.roundsSampled} rds).
+                    {strongestUtil.delta.toFixed(1)} pp, n={weakestUtil.roundsSampled} rds).
+                  </p>
+                ) : weakestUtil ? (
+                  <p className="text-ink-muted tabular-nums">
+                    Track <strong className="text-ink">{weakestUtil.metric}</strong> (
+                    {weakestUtil.delta >= 0 ? "+" : ""}
+                    {weakestUtil.delta.toFixed(1)} pp vs league, n={weakestUtil.roundsSampled} rds).
                   </p>
                 ) : (
                   <p className="text-ink-subtle">Insufficient utility rounds sampled.</p>
@@ -438,7 +452,14 @@ export function ValorantScoutingView({
                   {data.mapStats.map((m) => (
                     <tr
                       key={m.mapName}
+                      tabIndex={0}
                       onClick={() => onMapChange(m.mapName)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onMapChange(m.mapName);
+                        }
+                      }}
                       className={`cursor-pointer transition-colors hover:bg-elevated/50 ${
                         m.mapName === selectedMap ? "bg-c9/8" : ""
                       }`}
