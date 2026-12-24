@@ -34,7 +34,7 @@ class HttpClientError extends Error {
 
 function shouldFallbackToSnapshot(err: unknown): boolean {
   if (err instanceof HttpClientError) {
-    return err.status >= 500;
+    return err.status === 404 || err.status === 405 || err.status >= 500;
   }
   return true;
 }
@@ -54,6 +54,10 @@ async function fetchJsonWithTimeout<T>(url: string, init?: RequestInit): Promise
     });
     if (!response.ok) {
       throw new HttpClientError(response.status);
+    }
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.includes("application/json")) {
+      throw new Error(`Expected JSON response, got '${contentType || "unknown"}'`);
     }
     const data = (await response.json()) as T;
     const headerMs = Number.parseFloat(response.headers.get("X-Process-Time-Ms") ?? "");

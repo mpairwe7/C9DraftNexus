@@ -1,0 +1,10 @@
+backend/
+docs/
+.idea/
+.junie/
+.github/
+scripts/
+node_modules/
+.git/
+*.log
+coverage/
