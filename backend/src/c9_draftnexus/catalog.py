@@ -1,10 +1,17 @@
-"""Canonical catalog of teams, LoL champions, player rosters, and VALORANT map metadata."""
-
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, NotRequired, TypedDict
 
 Role = Literal["TOP", "JNG", "MID", "BOT", "SUP"]
+
+
+class ChampionSpec(TypedDict):
+    championId: str
+    displayName: str
+    role: Role
+    secondaryRole: NotRequired[Role]
+    tags: list[str]
+
 
 TEAMS: list[dict[str, object]] = [
     {"teamId": "CLOUD9", "name": "Cloud9", "shortCode": "C9", "region": "LTA / VCT Americas", "titles": ["LOL", "VALORANT"]},
@@ -19,8 +26,7 @@ TEAMS: list[dict[str, object]] = [
 
 PATCH_WINDOWS: list[str] = ["14.22-14.24", "14.24", "14.23", "14.22"]
 
-LOL_CHAMPIONS: list[dict[str, object]] = [
-    # TOP (12)
+LOL_CHAMPIONS: list[ChampionSpec] = [
     {"championId": "KSante", "displayName": "K'Sante", "role": "TOP", "tags": ["tank", "skirmish"]},
     {"championId": "Rumble", "displayName": "Rumble", "role": "TOP", "tags": ["ap", "teamfight"]},
     {"championId": "Renekton", "displayName": "Renekton", "role": "TOP", "tags": ["bruiser", "dive"]},
@@ -33,7 +39,6 @@ LOL_CHAMPIONS: list[dict[str, object]] = [
     {"championId": "Aatrox", "displayName": "Aatrox", "role": "TOP", "tags": ["bruiser", "teamfight"]},
     {"championId": "Camille", "displayName": "Camille", "role": "TOP", "tags": ["pick", "dive"]},
     {"championId": "Aurora", "displayName": "Aurora", "role": "TOP", "secondaryRole": "MID", "tags": ["ap", "flex"]},
-    # JNG (12)
     {"championId": "Vi", "displayName": "Vi", "role": "JNG", "tags": ["engage", "pick"]},
     {"championId": "Sejuani", "displayName": "Sejuani", "role": "JNG", "tags": ["tank", "engage"]},
     {"championId": "Skarner", "displayName": "Skarner", "role": "JNG", "tags": ["tank", "pick"]},
@@ -46,7 +51,6 @@ LOL_CHAMPIONS: list[dict[str, object]] = [
     {"championId": "Viego", "displayName": "Viego", "role": "JNG", "tags": ["carry", "reset"]},
     {"championId": "Nocturne", "displayName": "Nocturne", "role": "JNG", "tags": ["global", "pick"]},
     {"championId": "Pantheon", "displayName": "Pantheon", "role": "JNG", "tags": ["global", "early"]},
-    # MID (12)
     {"championId": "Azir", "displayName": "Azir", "role": "MID", "tags": ["control", "scaling"]},
     {"championId": "Orianna", "displayName": "Orianna", "role": "MID", "tags": ["control", "teamfight"]},
     {"championId": "Ahri", "displayName": "Ahri", "role": "MID", "tags": ["pick", "mobility"]},
@@ -59,7 +63,6 @@ LOL_CHAMPIONS: list[dict[str, object]] = [
     {"championId": "Galio", "displayName": "Galio", "role": "MID", "tags": ["global", "anti-ap"]},
     {"championId": "LeBlanc", "displayName": "LeBlanc", "role": "MID", "tags": ["pick", "burst"]},
     {"championId": "Akali", "displayName": "Akali", "role": "MID", "tags": ["assassin", "dive"]},
-    # BOT (12)
     {"championId": "Varus", "displayName": "Varus", "role": "BOT", "tags": ["poke", "lane"]},
     {"championId": "Kalista", "displayName": "Kalista", "role": "BOT", "tags": ["early", "objective"]},
     {"championId": "Ashe", "displayName": "Ashe", "role": "BOT", "tags": ["utility", "engage"]},
@@ -72,7 +75,6 @@ LOL_CHAMPIONS: list[dict[str, object]] = [
     {"championId": "Zeri", "displayName": "Zeri", "role": "BOT", "tags": ["hypercarry", "teamfight"]},
     {"championId": "Lucian", "displayName": "Lucian", "role": "BOT", "tags": ["early", "burst"]},
     {"championId": "CorkiBot", "displayName": "Corki (Bot)", "role": "BOT", "tags": ["poke", "prio"]},
-    # SUP (12)
     {"championId": "Rell", "displayName": "Rell", "role": "SUP", "tags": ["engage", "teamfight"]},
     {"championId": "Rakan", "displayName": "Rakan", "role": "SUP", "tags": ["engage", "playmaker"]},
     {"championId": "Alistar", "displayName": "Alistar", "role": "SUP", "tags": ["engage", "frontline"]},
@@ -87,16 +89,14 @@ LOL_CHAMPIONS: list[dict[str, object]] = [
     {"championId": "Bard", "displayName": "Bard", "role": "SUP", "tags": ["roam", "playmaker"]},
 ]
 
-CHAMPION_BY_ID: dict[str, dict[str, object]] = {
-    str(c["championId"]): c for c in LOL_CHAMPIONS
-}
+CHAMPION_BY_ID: dict[str, ChampionSpec] = {c["championId"]: c for c in LOL_CHAMPIONS}
 
 CHAMPS_BY_ROLE: dict[Role, list[str]] = {
-    "TOP": [str(c["championId"]) for c in LOL_CHAMPIONS if c["role"] == "TOP"],
-    "JNG": [str(c["championId"]) for c in LOL_CHAMPIONS if c["role"] == "JNG"],
-    "MID": [str(c["championId"]) for c in LOL_CHAMPIONS if c["role"] == "MID"],
-    "BOT": [str(c["championId"]) for c in LOL_CHAMPIONS if c["role"] == "BOT"],
-    "SUP": [str(c["championId"]) for c in LOL_CHAMPIONS if c["role"] == "SUP"],
+    "TOP": [c["championId"] for c in LOL_CHAMPIONS if c["role"] == "TOP"],
+    "JNG": [c["championId"] for c in LOL_CHAMPIONS if c["role"] == "JNG"],
+    "MID": [c["championId"] for c in LOL_CHAMPIONS if c["role"] == "MID"],
+    "BOT": [c["championId"] for c in LOL_CHAMPIONS if c["role"] == "BOT"],
+    "SUP": [c["championId"] for c in LOL_CHAMPIONS if c["role"] == "SUP"],
 }
 
 LOL_ROSTERS: dict[str, dict[Role, str]] = {

@@ -1,5 +1,3 @@
-"""Calibrated win-probability model, empirical-Bayes recommender, and Bo5 Fearless simulator."""
-
 from __future__ import annotations
 
 import math
@@ -30,7 +28,6 @@ ROLES: tuple[Role, ...] = ("TOP", "JNG", "MID", "BOT", "SUP")
 PRIOR_N = 6.0
 PRIOR_P = 0.5
 
-# Compact tactical tag synergy/counter lookup to reward coherent draft composition identity.
 SYNERGY_PAIRS: dict[str, set[str]] = {
     "engage": {"teamfight", "dive", "follow-up", "pick"},
     "poke": {"siege", "disengage", "safe", "prio"},
@@ -49,21 +46,17 @@ COUNTER_EDGES: dict[str, set[str]] = {
 
 def _champion_role(champion_id: str) -> Role:
     meta = CHAMPION_BY_ID.get(champion_id)
-    if meta and meta["role"] in ROLES:
-        return meta["role"]  # type: ignore[return-value]
-    return "MID"
+    return meta["role"] if meta is not None else "MID"
 
 
 def _champion_tags(champion_id: str) -> set[str]:
     meta = CHAMPION_BY_ID.get(champion_id)
-    if not meta:
-        return set()
-    return {str(t) for t in meta.get("tags", [])}  # type: ignore[attr-defined]
+    return set(meta["tags"]) if meta is not None else set()
 
 
 def _champion_display(champion_id: str) -> str:
     meta = CHAMPION_BY_ID.get(champion_id)
-    return str(meta["displayName"]) if meta else champion_id
+    return meta["displayName"] if meta is not None else champion_id
 
 
 def _shrunk_win_rate(wins: int, games: int, prior_p: float = PRIOR_P, prior_n: float = PRIOR_N) -> float:
@@ -91,8 +84,6 @@ def _tag_delta(candidate_id: str, ally_picks: list[str], enemy_picks: list[str])
 
 
 class DraftRecommender:
-    """In-memory calibrated recommender trained from precomputed DuckDB match aggregates."""
-
     def __init__(self, store: AnalyticsStore) -> None:
         self._store = store
         self._model: LogisticRegression | None = None
@@ -193,14 +184,6 @@ class DraftRecommender:
             game_number=None,
             patch_window=patch_window,
         )
-        # Also pull exact game_number slice count so evidence strictly reports true slice sample size.
-        _, game_feats = self._store.get_champion_features(
-            team_id=target_team_id,
-            opponent_id=opponent_id,
-            side=active_side,
-            game_number=game.game_number,
-            patch_window=patch_window,
-        )
 
         win_prob = self._estimate_win_prob(
             game.blue_picks,
@@ -234,13 +217,11 @@ class DraftRecommender:
 
         for cid in available:
             agg = slice_feats[cid]
-            g_agg = game_feats[cid]
             role = _champion_role(cid)
 
-            exact_n = g_agg.team_picks + g_agg.opp_picks
+            slice_n = agg.team_picks + agg.opp_picks
             broad_n = agg.global_picks
-            evidence_n = exact_n if exact_n >= 6 else (agg.team_picks + agg.opp_picks)
-            conf = confidence_tier(exact_n if exact_n > 0 else evidence_n)
+            conf = confidence_tier(slice_n)
 
             side_picks = agg.blue_picks if active_side == "BLUE" else agg.red_picks
             side_wins = agg.blue_wins if active_side == "BLUE" else agg.red_wins
@@ -255,7 +236,6 @@ class DraftRecommender:
 
             if active_action == "BAN":
                 win_delta = (opp_wr - 0.5) * 0.65 + (base_wr - 0.5) * 0.35
-                # Banning a champion the opponent picks and wins on yields higher priority.
                 opp_threat = propensity * 0.42 + max(0.0, opp_wr - 0.46) * 0.9
                 score = (win_delta * 100.0 * 0.9) + (opp_threat * 24.0) + (cnt_bonus * 35.0)
                 if agg.team_comfort_games >= 4:
@@ -267,7 +247,7 @@ class DraftRecommender:
                 wins_cited = agg.opp_wins
                 picks_cited = agg.opp_picks
                 bans_cited = agg.opp_bans
-                note = f"Opponent threat slice {opponent_id} | {active_side} | G{game.game_number} | {patch_window}"
+                note = f"Opponent threat slice {opponent_id} | {active_side} | All games | {patch_window}"
             else:
                 role_fit = 0.0 if role not in ally_filled_roles else -0.14
                 win_delta = (team_wr * 0.55 + side_wr * 0.45) - 0.5 + syn_bonus + cnt_bonus + (role_fit * 0.15)
@@ -284,7 +264,7 @@ class DraftRecommender:
                 wins_cited = agg.team_wins + side_wins
                 picks_cited = agg.team_picks + side_picks
                 bans_cited = agg.team_bans
-                note = f"Team pick slice {active_team_id} vs {opponent_id} | {active_side} | G{game.game_number} | {patch_window}"
+                note = f"Team pick slice {active_team_id} vs {opponent_id} | {active_side} | All games | {patch_window}"
 
             if not math.isfinite(score) or not math.isfinite(win_delta):
                 score = 0.0
@@ -302,7 +282,7 @@ class DraftRecommender:
                     propensity=round(propensity, 3),
                     synergyBonus=syn_bonus,
                     counterBonus=cnt_bonus,
-                    sampleSize=max(0, exact_n if exact_n > 0 else broad_n),
+                    sampleSize=max(0, slice_n),
                     confidenceTier=conf,
                     rationale=rationale,
                     evidence=EvidenceRecord(
@@ -310,9 +290,9 @@ class DraftRecommender:
                         teamId=active_team_id or target_team_id,
                         opponentId=opponent_id,
                         side=active_side,
-                        gameNumber=game.game_number,
+                        gameNumber=None,
                         patchWindow=patch_window,
-                        sampleSize=max(0, exact_n if exact_n > 0 else broad_n),
+                        sampleSize=max(0, slice_n),
                         wins=max(0, wins_cited),
                         picks=max(0, picks_cited),
                         bans=max(0, bans_cited),
@@ -347,6 +327,7 @@ class DraftRecommender:
         rng = random.Random(seed)
         game = get_current_game(state)
         _, feats = self._store.get_champion_features(state.team_a_id, state.team_b_id, "ALL", None, patch_window)
+        _, opp_feats = self._store.get_champion_features(state.team_b_id, state.team_a_id, "ALL", None, patch_window)
 
         win_est = self._estimate_win_prob(
             game.blue_picks,
@@ -358,7 +339,6 @@ class DraftRecommender:
         team_a_is_blue = game.blue_team_id == state.team_a_id
         current_a_win_prob = win_est.blueWinProb if team_a_is_blue else win_est.redWinProb
 
-        # Role pool depletion increases variance toward deeper comfort rosters.
         locked_set = {entry.champion_id for entry in state.fearless_lockouts}
         role_stress: list[RoleStressScore] = []
         pool_by_role: dict[Role, list[str]] = {r: [] for r in ROLES}
@@ -391,7 +371,7 @@ class DraftRecommender:
                     continue
                 if feats[cid].team_comfort_games >= 2:
                     a_comfort_remaining += 1
-                if feats[cid].opp_picks >= 2:
+                if opp_feats[cid].team_comfort_games >= 2:
                     b_comfort_remaining += 1
 
         pool_edge = max(-0.08, min(0.08, (a_comfort_remaining - b_comfort_remaining) * 0.008))

@@ -1,13 +1,11 @@
-"""FastAPI application factory with in-memory DuckDB + recommender lifespan."""
-
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from c9_draftnexus.analytics.store import AnalyticsStore
@@ -52,7 +50,10 @@ def create_app(aggregates_dir: Path | None = None) -> FastAPI:
     )
 
     @application.middleware("http")
-    async def timing_header(request: Request, call_next):  # type: ignore[no-untyped-def]
+    async def timing_header(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
         started = time.perf_counter()
         response = await call_next(request)
         elapsed_ms = (time.perf_counter() - started) * 1000.0

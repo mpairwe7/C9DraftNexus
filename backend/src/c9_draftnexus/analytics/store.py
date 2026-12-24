@@ -1,5 +1,3 @@
-"""In-memory DuckDB analytics store backed by precomputed Parquet aggregates."""
-
 from __future__ import annotations
 
 import json
@@ -10,7 +8,7 @@ from typing import Literal
 import duckdb
 
 from c9_draftnexus.analytics.valorant import build_valorant_scouting
-from c9_draftnexus.catalog import CHAMPION_BY_ID, LOL_CHAMPIONS, TEAMS
+from c9_draftnexus.catalog import CHAMPION_BY_ID, LOL_CHAMPIONS, TEAMS, Role
 from c9_draftnexus.models import (
     ChampionMetaModel,
     ConfidenceTier,
@@ -59,9 +57,19 @@ class ChampionAgg:
     team_comfort_win_rate: float
 
 
-class AnalyticsStore:
-    """Read-only analytical query store loaded from Parquet files into in-memory DuckDB."""
+def _parse_role(raw: object) -> Role:
+    if raw == "TOP":
+        return "TOP"
+    if raw == "JNG":
+        return "JNG"
+    if raw == "BOT":
+        return "BOT"
+    if raw == "SUP":
+        return "SUP"
+    return "MID"
 
+
+class AnalyticsStore:
     def __init__(self, aggregates_dir: Path) -> None:
         self.aggregates_dir = aggregates_dir
         self._con = duckdb.connect(":memory:")
@@ -167,7 +175,6 @@ class AnalyticsStore:
         if game_number is not None:
             team_params.append(game_number)
 
-        # Fallback gracefully if the exact side+game_number slice is sparse; exact slice counts are still tracked.
         team_rows = self._con.execute(
             f"""
             SELECT
@@ -306,8 +313,8 @@ class AnalyticsStore:
             champions.append(
                 LolChampionStatRow(
                     championId=cid,
-                    displayName=str(meta["displayName"]),
-                    role=meta["role"],  # type: ignore[arg-type]
+                    displayName=meta["displayName"],
+                    role=meta["role"],
                     games=opp_games,
                     picks=picks,
                     bans=bans,
@@ -347,7 +354,7 @@ class AnalyticsStore:
             player_comfort.append(
                 LolPlayerComfortRow(
                     playerName=str(r[0]),
-                    role=r[1],  # type: ignore[arg-type]
+                    role=_parse_role(r[1]),
                     championId=cid,
                     displayName=str(meta["displayName"]),
                     games=games,

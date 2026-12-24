@@ -1,5 +1,3 @@
-"""Executable blast-radius proof script verifying C9 DraftNexus core safety invariants."""
-
 from __future__ import annotations
 
 import json
@@ -8,11 +6,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+import duckdb
+import zstandard as zstd
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend" / "src"))
-
-import duckdb  # noqa: E402
-import zstandard as zstd  # noqa: E402
 
 from c9_draftnexus.analytics.store import AnalyticsStore  # noqa: E402
 from c9_draftnexus.draft_engine import (  # noqa: E402

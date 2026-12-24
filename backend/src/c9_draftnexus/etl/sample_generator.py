@@ -1,5 +1,3 @@
-"""Deterministic generator for GRID-schema .jsonl.zst archives (LoL Fearless Bo5 + VALORANT)."""
-
 from __future__ import annotations
 
 import json
@@ -48,7 +46,6 @@ def _ban_candidates(
 
 
 def generate_demo_archives(output_dir: Path, seed: int = 202612) -> list[Path]:
-    """Write deterministic LoL and VALORANT GRID-schema .jsonl.zst event files into output_dir."""
     output_dir.mkdir(parents=True, exist_ok=True)
     rng = random.Random(seed)
     all_champs = [str(c["championId"]) for c in LOL_CHAMPIONS]
@@ -60,7 +57,6 @@ def generate_demo_archives(output_dir: Path, seed: int = 202612) -> list[Path]:
         series_counter = 0
         for i, team_a in enumerate(LOL_TEAMS):
             for team_b in LOL_TEAMS[i + 1 :]:
-                # 5 series per matchup (50/50 side starts, across patches 14.22..14.24)
                 for s_idx in range(5):
                     series_counter += 1
                     series_id = f"grid-lol-{series_counter:04d}"

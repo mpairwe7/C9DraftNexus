@@ -1,5 +1,3 @@
-"""GRID GraphQL client (Central Data + Series State) with clean demo fallback."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass

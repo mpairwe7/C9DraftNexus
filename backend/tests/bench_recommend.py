@@ -1,5 +1,3 @@
-"""7-question benchmark-checklist harness for /api/draft/recommend and direct DraftRecommender."""
-
 from __future__ import annotations
 
 import asyncio
@@ -32,7 +30,6 @@ async def run_benchmark() -> None:
         engine_state = state_from_dict(demo_state.model_dump())
         legal_set = set(get_available_champions(engine_state))
 
-        # Separate non-reported profiling run to identify the hot limiter.
         profiler = cProfile.Profile()
         profiler.enable()
         for _ in range(40):
@@ -49,7 +46,6 @@ async def run_benchmark() -> None:
         work_items_verified = 0
 
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            # Alternating warmup (excluded)
             app.state.recommender.recommend(engine_state, "CLOUD9", "14.22-14.24", top_k=6)
             warm_r = await client.post(
                 "/api/draft/recommend",

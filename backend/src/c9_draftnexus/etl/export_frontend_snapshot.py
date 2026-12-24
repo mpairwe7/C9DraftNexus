@@ -1,5 +1,3 @@
-"""Export a static JSON snapshot from live DuckDB aggregates for standalone frontend demo mode."""
-
 from __future__ import annotations
 
 import json

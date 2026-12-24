@@ -65,12 +65,10 @@ def test_all_api_endpoints_happy_path_and_errors(tmp_path: Path) -> None:
         assert "Fearless Lockout Vault" in brief.json()["markdown"]
         assert "VALORANT Scouting Snapshot" in brief.json()["markdown"]
 
-        # Reject corrupted state violating Fearless invariant.
         corrupted = dict(demo_state)
         corrupted["teamAWins"] = 3
         bad = client.post("/api/draft/recommend", json={"state": corrupted, "targetTeamId": "CLOUD9"})
         assert bad.status_code == 400
 
-        # Reject malformed request body via Pydantic.
         bad_schema = client.post("/api/draft/recommend", json={"wrong": True})
         assert bad_schema.status_code == 422

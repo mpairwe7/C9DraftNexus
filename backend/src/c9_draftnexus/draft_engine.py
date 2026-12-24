@@ -1,5 +1,3 @@
-"""Pure deterministic 20-step Bo5 Fearless draft state machine (Python mirror of @c9/draft-engine)."""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

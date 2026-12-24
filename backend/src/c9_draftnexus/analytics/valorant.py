@@ -1,9 +1,8 @@
-"""VALORANT scouting queries built over the DuckDB Parquet store."""
-
 from __future__ import annotations
 
 import json
 from collections import Counter
+from typing import Literal
 
 import duckdb
 
@@ -16,6 +15,14 @@ from c9_draftnexus.models import (
     ValorantUtilityRow,
     ValorantZoneHeat,
 )
+
+
+def _parse_preferred_side(raw: str) -> Literal["ATTACK", "DEFENSE", "BOTH"]:
+    if raw == "ATTACK":
+        return "ATTACK"
+    if raw == "DEFENSE":
+        return "DEFENSE"
+    return "BOTH"
 
 
 def _confidence_tier(sample_size: int) -> ConfidenceTier:
@@ -108,8 +115,7 @@ def build_valorant_scouting(
         fk = sum(int(r[5]) for r in op_rows)
         fd = sum(int(r[6]) for r in op_rows)
         side_counts = Counter(str(r[7]) for r in op_rows)
-        pref_raw = side_counts.most_common(1)[0][0]
-        pref_side = pref_raw if pref_raw in ("ATTACK", "DEFENSE", "BOTH") else "BOTH"
+        pref_side = _parse_preferred_side(side_counts.most_common(1)[0][0])
 
         zone_agg: dict[str, dict[str, float]] = {}
         for r in op_rows:
@@ -150,7 +156,7 @@ def build_valorant_scouting(
                 firstKills=fk,
                 firstDeaths=fd,
                 fkFdRatio=round(fk / max(1, fd), 2),
-                preferredSide=pref_side,  # type: ignore[arg-type]
+                preferredSide=pref_side,
                 zones=zones,
             )
         )

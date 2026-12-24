@@ -39,7 +39,7 @@ jobs:
       - name: Backend pytest and ruff
         run: |
           uv run --directory backend pytest -v
-          uv run --directory backend ruff check src tests
+          uv run --directory backend ruff check src tests ../scripts
 
       - name: Cross-language Fearless parity
         run: python3 scripts/check_parity.py

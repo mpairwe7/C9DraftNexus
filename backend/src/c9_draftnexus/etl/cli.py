@@ -1,5 +1,3 @@
-"""CLI entrypoint for streaming GRID .jsonl.zst archives into DuckDB/Parquet aggregates."""
-
 from __future__ import annotations
 
 import argparse

@@ -1,5 +1,3 @@
-"""Cross-language parity check between @c9/draft-engine (TS) and draft_engine.py (Python)."""
-
 from __future__ import annotations
 
 import json

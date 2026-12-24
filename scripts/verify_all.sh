@@ -12,7 +12,7 @@ echo "==> 2/7 Python backend pytest"
 uv run --directory backend pytest -v
 
 echo "==> 3/7 Python backend ruff lint"
-uv run --directory backend ruff check src tests
+uv run --directory backend ruff check src tests ../scripts
 
 echo "==> 4/7 Cross-language Fearless draft parity"
 python3 scripts/check_parity.py

@@ -1,5 +1,3 @@
-"""API routes for scouting, Fearless draft recommendations, simulation, and brief exports."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -38,7 +36,6 @@ router = APIRouter(prefix="/api")
 
 
 def build_instant_demo_state(pool: list[str]) -> DraftSeriesStateModel:
-    """Create a realistic Game 3 Cloud9 vs Team Liquid Fearless Bo5 (1-1, 20 champs locked)."""
     res = create_series(
         series_id="demo-c9-tl-bo5",
         team_a_id="CLOUD9",
@@ -77,7 +74,6 @@ def build_instant_demo_state(pool: list[str]) -> DraftSeriesStateModel:
     assert adv2.ok and adv2.value is not None
     state = adv2.value
 
-    # Leave Game 3 mid-Ban Phase 1 (2 bans complete) so coaches can click immediately.
     for champ in ("Sylas", "Lucian"):
         nxt = apply_draft_action(state, champ)
         assert nxt.ok and nxt.value is not None

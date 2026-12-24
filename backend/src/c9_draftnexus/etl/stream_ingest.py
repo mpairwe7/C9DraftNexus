@@ -1,5 +1,3 @@
-"""Streaming .jsonl.zst GRID ingestion pipeline into DuckDB + Parquet aggregates."""
-
 from __future__ import annotations
 
 import io

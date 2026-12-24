@@ -19,7 +19,6 @@ describe("C9 DraftNexus UI", () => {
   beforeEach(() => {
     useDraftStore.getState().resetSeries("TL");
     useDraftStore.getState().setActiveTitle("LOL");
-    // Simulate unreachable backend to verify seamless Snapshot Mode fallback.
     vi.stubGlobal(
       "fetch",
       vi.fn(() => Promise.reject(new Error("offline"))),
@@ -37,12 +36,10 @@ describe("C9 DraftNexus UI", () => {
     expect(screen.getByText(/Game 3 of 5/i)).toBeInTheDocument();
     expect(screen.getByText(/20 \/ 60 locked/i)).toBeInTheDocument();
 
-    // Clicking Fearless-locked Azir in the champion pool must surface an inline typed error alert.
     const azirBtn = screen.getByRole("button", { name: /^Azir\s+MID/i });
     fireEvent.click(azirBtn);
     expect(screen.getByRole("alert")).toHaveTextContent("CHAMPION_FEARLESS_LOCKED");
 
-    // Apply a recommendation from the evidence-first list.
     await waitFor(() => {
       expect(screen.getAllByRole("button", { name: /^Ban$/i }).length).toBeGreaterThan(0);
     });
@@ -51,13 +48,11 @@ describe("C9 DraftNexus UI", () => {
     if (firstBan) fireEvent.click(firstBan);
     expect(screen.getByText(/Step 4 \/ 20/i)).toBeInTheDocument();
 
-    // Export coach brief inline.
     fireEvent.click(screen.getByRole("button", { name: /Export Brief/i }));
     await waitFor(() => {
       expect(screen.getByLabelText("Exported coach brief")).toBeInTheDocument();
     });
 
-    // Switch to dual-title VALORANT tactical scouting view.
     fireEvent.click(screen.getByRole("tab", { name: "VALORANT" }));
     await waitFor(() => {
       expect(screen.getByLabelText("Operator tendencies")).toBeInTheDocument();
