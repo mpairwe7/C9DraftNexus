@@ -1,0 +1,437 @@
+"""Calibrated win-probability model, empirical-Bayes recommender, and Bo5 Fearless simulator."""
+
+from __future__ import annotations
+
+import math
+import random
+import time
+
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+
+from c9_draftnexus.analytics.store import AnalyticsStore, ChampionAgg, confidence_tier
+from c9_draftnexus.catalog import CHAMPION_BY_ID, Role
+from c9_draftnexus.draft_engine import (
+    DraftSeriesState,
+    get_available_champions,
+    get_current_game,
+    get_next_step,
+)
+from c9_draftnexus.models import (
+    EvidenceRecord,
+    RecommendationItem,
+    RecommendResponse,
+    RoleStressScore,
+    SimulateResponse,
+    WinProbEstimate,
+)
+
+ROLES: tuple[Role, ...] = ("TOP", "JNG", "MID", "BOT", "SUP")
+PRIOR_N = 6.0
+PRIOR_P = 0.5
+
+# Compact tactical tag synergy/counter lookup to reward coherent draft composition identity.
+SYNERGY_PAIRS: dict[str, set[str]] = {
+    "engage": {"teamfight", "dive", "follow-up", "pick"},
+    "poke": {"siege", "disengage", "safe", "prio"},
+    "protect": {"hypercarry", "peel", "scaling", "enchanter"},
+    "pick": {"global", "mobility", "burst", "early"},
+}
+
+COUNTER_EDGES: dict[str, set[str]] = {
+    "anti-dash": {"dive", "mobility", "assassin"},
+    "anti-dive": {"dive", "engage", "bruiser"},
+    "anti-ap": {"ap", "control", "burst"},
+    "anti-poke": {"poke", "siege"},
+    "lane": {"scaling", "hypercarry"},
+}
+
+
+def _champion_role(champion_id: str) -> Role:
+    meta = CHAMPION_BY_ID.get(champion_id)
+    if meta and meta["role"] in ROLES:
+        return meta["role"]  # type: ignore[return-value]
+    return "MID"
+
+
+def _champion_tags(champion_id: str) -> set[str]:
+    meta = CHAMPION_BY_ID.get(champion_id)
+    if not meta:
+        return set()
+    return {str(t) for t in meta.get("tags", [])}  # type: ignore[attr-defined]
+
+
+def _champion_display(champion_id: str) -> str:
+    meta = CHAMPION_BY_ID.get(champion_id)
+    return str(meta["displayName"]) if meta else champion_id
+
+
+def _shrunk_win_rate(wins: int, games: int, prior_p: float = PRIOR_P, prior_n: float = PRIOR_N) -> float:
+    return (wins + prior_p * prior_n) / (games + prior_n)
+
+
+def _tag_delta(candidate_id: str, ally_picks: list[str], enemy_picks: list[str]) -> tuple[float, float]:
+    c_tags = _champion_tags(candidate_id)
+    ally_tags: set[str] = set()
+    for a in ally_picks:
+        ally_tags.update(_champion_tags(a))
+    enemy_tags: set[str] = set()
+    for e in enemy_picks:
+        enemy_tags.update(_champion_tags(e))
+
+    syn_hits = sum(
+        1
+        for src, targets in SYNERGY_PAIRS.items()
+        if (src in c_tags and ally_tags & targets) or (src in ally_tags and c_tags & targets)
+    )
+    cnt_hits = sum(
+        1 for src, targets in COUNTER_EDGES.items() if src in c_tags and enemy_tags & targets
+    )
+    return round(min(0.06, syn_hits * 0.014), 4), round(min(0.06, cnt_hits * 0.016), 4)
+
+
+class DraftRecommender:
+    """In-memory calibrated recommender trained from precomputed DuckDB match aggregates."""
+
+    def __init__(self, store: AnalyticsStore) -> None:
+        self._store = store
+        self._model: LogisticRegression | None = None
+        self._champ_base_wr: dict[str, float] = {}
+        self._fit_win_model()
+
+    def _fit_win_model(self) -> None:
+        games = self._store.get_training_games()
+        _, broad = self._store.get_champion_features("CLOUD9", "TL", "ALL", None, "14.22-14.24")
+        for cid, agg in broad.items():
+            self._champ_base_wr[cid] = _shrunk_win_rate(agg.global_wins, agg.global_picks)
+
+        if len(games) < 12:
+            self._model = None
+            return
+
+        x_rows: list[list[float]] = []
+        y_rows: list[int] = []
+        for g in games:
+            blue_picks = g["blue_picks"]
+            red_picks = g["red_picks"]
+            game_num = int(g["game_number"])
+            assert isinstance(blue_picks, list) and isinstance(red_picks, list)
+            b_wr = float(np.mean([self._champ_base_wr.get(c, 0.5) for c in blue_picks])) if blue_picks else 0.5
+            r_wr = float(np.mean([self._champ_base_wr.get(c, 0.5) for c in red_picks])) if red_picks else 0.5
+            x_rows.append([1.0, b_wr - r_wr, (game_num - 1) / 4.0, len(blue_picks) - len(red_picks)])
+            y_rows.append(1 if g["winner_team_id"] == g["blue_team_id"] else 0)
+
+        x_arr = np.array(x_rows, dtype=np.float64)
+        y_arr = np.array(y_rows, dtype=np.int64)
+        if len(set(y_arr.tolist())) < 2:
+            self._model = None
+            return
+        model = LogisticRegression(alpha=1.0, max_iter=500, random_state=42)
+        model.fit(x_arr, y_arr)
+        self._model = model
+
+    def _estimate_win_prob(
+        self,
+        blue_picks: tuple[str, ...],
+        red_picks: tuple[str, ...],
+        game_number: int,
+        features: dict[str, ChampionAgg],
+        sample_size: int,
+    ) -> WinProbEstimate:
+        b_vals = [
+            _shrunk_win_rate(features[c].global_wins, features[c].global_picks)
+            for c in blue_picks
+            if c in features
+        ]
+        r_vals = [
+            _shrunk_win_rate(features[c].global_wins, features[c].global_picks)
+            for c in red_picks
+            if c in features
+        ]
+        b_avg = sum(b_vals) / len(b_vals) if b_vals else 0.5
+        r_avg = sum(r_vals) / len(r_vals) if r_vals else 0.5
+        wr_diff = b_avg - r_avg
+
+        if self._model is not None:
+            feat = np.array([[1.0, wr_diff, (game_number - 1) / 4.0, len(blue_picks) - len(red_picks)]])
+            raw_blue = float(self._model.predict_proba(feat)[0, 1])
+            model_source = "sklearn_logreg_calibrated"
+        else:
+            logit = 0.14 + wr_diff * 5.2
+            raw_blue = 1.0 / (1.0 + math.exp(-logit))
+            model_source = "empirical_bayes_prior"
+
+        blue_prob = round(max(0.05, min(0.95, raw_blue)), 4)
+        return WinProbEstimate(
+            blueWinProb=blue_prob,
+            redWinProb=round(1.0 - blue_prob, 4),
+            deltaFromNeutral=round(blue_prob - 0.5, 4),
+            sampleSize=sample_size,
+            modelSource=model_source,
+        )
+
+    def recommend(
+        self,
+        state: DraftSeriesState,
+        target_team_id: str,
+        patch_window: str = "14.22-14.24",
+        top_k: int = 6,
+    ) -> RecommendResponse:
+        t0 = time.perf_counter()
+        game = get_current_game(state)
+        step_info = get_next_step(state)
+        opponent_id = state.team_b_id if target_team_id == state.team_a_id else state.team_a_id
+        active_side = step_info[0].side if step_info else "BLUE"
+        active_action = step_info[0].action if step_info else None
+        active_team_id = step_info[1] if step_info else None
+        available = get_available_champions(state)
+
+        total_games, slice_feats = self._store.get_champion_features(
+            team_id=target_team_id,
+            opponent_id=opponent_id,
+            side=active_side,
+            game_number=None,
+            patch_window=patch_window,
+        )
+        # Also pull exact game_number slice count so evidence strictly reports true slice sample size.
+        _, game_feats = self._store.get_champion_features(
+            team_id=target_team_id,
+            opponent_id=opponent_id,
+            side=active_side,
+            game_number=game.game_number,
+            patch_window=patch_window,
+        )
+
+        win_prob = self._estimate_win_prob(
+            game.blue_picks,
+            game.red_picks,
+            game.game_number,
+            slice_feats,
+            sample_size=total_games,
+        )
+
+        if step_info is None or not available:
+            elapsed = round((time.perf_counter() - t0) * 1000.0, 2)
+            return RecommendResponse(
+                nextStepIndex=None,
+                nextSide=None,
+                nextAction=None,
+                nextTeamId=None,
+                winProb=win_prob,
+                recommendations=[],
+                availableCount=len(available),
+                fearlessLockedCount=len(state.fearless_lockouts),
+                filterSummary=f"{active_side} · G{game.game_number} · {patch_window}",
+                computeMs=elapsed,
+            )
+
+        ally_picks = list(game.blue_picks if active_side == "BLUE" else game.red_picks)
+        enemy_picks = list(game.red_picks if active_side == "BLUE" else game.blue_picks)
+        ally_filled_roles = {_champion_role(c) for c in ally_picks}
+
+        candidates: list[RecommendationItem] = []
+        denom_games = max(1, total_games)
+
+        for cid in available:
+            agg = slice_feats[cid]
+            g_agg = game_feats[cid]
+            role = _champion_role(cid)
+
+            exact_n = g_agg.team_picks + g_agg.opp_picks
+            broad_n = agg.global_picks
+            evidence_n = exact_n if exact_n >= 6 else (agg.team_picks + agg.opp_picks)
+            conf = confidence_tier(exact_n if exact_n > 0 else evidence_n)
+
+            side_picks = agg.blue_picks if active_side == "BLUE" else agg.red_picks
+            side_wins = agg.blue_wins if active_side == "BLUE" else agg.red_wins
+
+            base_wr = _shrunk_win_rate(agg.global_wins, agg.global_picks)
+            side_wr = _shrunk_win_rate(side_wins, side_picks, prior_p=base_wr, prior_n=PRIOR_N)
+            opp_wr = _shrunk_win_rate(agg.opp_wins, agg.opp_picks, prior_p=base_wr, prior_n=PRIOR_N)
+            team_wr = _shrunk_win_rate(agg.team_wins, agg.team_picks, prior_p=base_wr, prior_n=PRIOR_N)
+            comfort_hit = min(1.0, (agg.team_comfort_games / 6.0) * 0.65 + agg.team_comfort_win_rate * 0.35)
+            propensity = min(1.0, (agg.opp_picks + agg.opp_bans * 0.55) / max(3.0, denom_games * 0.22))
+            syn_bonus, cnt_bonus = _tag_delta(cid, ally_picks, enemy_picks)
+
+            if active_action == "BAN":
+                win_delta = (opp_wr - 0.5) * 0.65 + (base_wr - 0.5) * 0.35
+                # Banning a champion the opponent picks and wins on yields higher priority.
+                opp_threat = propensity * 0.42 + max(0.0, opp_wr - 0.46) * 0.9
+                score = (win_delta * 100.0 * 0.9) + (opp_threat * 24.0) + (cnt_bonus * 35.0)
+                if agg.team_comfort_games >= 4:
+                    score -= 2.2
+                rationale = (
+                    f"Denies {opponent_id} priority (propensity {propensity:.0%}, "
+                    f"opp WR {opp_wr:.1%}, global n={broad_n})."
+                )
+                wins_cited = agg.opp_wins
+                picks_cited = agg.opp_picks
+                bans_cited = agg.opp_bans
+                note = f"Opponent threat slice {opponent_id} | {active_side} | G{game.game_number} | {patch_window}"
+            else:
+                role_fit = 0.0 if role not in ally_filled_roles else -0.14
+                win_delta = (team_wr * 0.55 + side_wr * 0.45) - 0.5 + syn_bonus + cnt_bonus + (role_fit * 0.15)
+                score = (
+                    (win_delta * 100.0)
+                    + (comfort_hit * 14.0)
+                    + (propensity * 3.5)
+                    + (role_fit * 45.0)
+                )
+                rationale = (
+                    f"{role} fit for {active_team_id}; comfort {comfort_hit:.0%}, "
+                    f"side WR {side_wr:.1%}, syn +{syn_bonus:.1%}, cnt +{cnt_bonus:.1%}."
+                )
+                wins_cited = agg.team_wins + side_wins
+                picks_cited = agg.team_picks + side_picks
+                bans_cited = agg.team_bans
+                note = f"Team pick slice {active_team_id} vs {opponent_id} | {active_side} | G{game.game_number} | {patch_window}"
+
+            if not math.isfinite(score) or not math.isfinite(win_delta):
+                score = 0.0
+                win_delta = 0.0
+
+            candidates.append(
+                RecommendationItem(
+                    championId=cid,
+                    displayName=_champion_display(cid),
+                    role=role,
+                    action=active_action or "PICK",
+                    score=round(score, 2),
+                    winDelta=round(win_delta, 4),
+                    comfortHit=round(comfort_hit, 3),
+                    propensity=round(propensity, 3),
+                    synergyBonus=syn_bonus,
+                    counterBonus=cnt_bonus,
+                    sampleSize=max(0, exact_n if exact_n > 0 else broad_n),
+                    confidenceTier=conf,
+                    rationale=rationale,
+                    evidence=EvidenceRecord(
+                        source="GRID-schema DuckDB",
+                        teamId=active_team_id or target_team_id,
+                        opponentId=opponent_id,
+                        side=active_side,
+                        gameNumber=game.game_number,
+                        patchWindow=patch_window,
+                        sampleSize=max(0, exact_n if exact_n > 0 else broad_n),
+                        wins=max(0, wins_cited),
+                        picks=max(0, picks_cited),
+                        bans=max(0, bans_cited),
+                        note=note,
+                    ),
+                )
+            )
+
+        candidates.sort(key=lambda item: item.score, reverse=True)
+        elapsed = round((time.perf_counter() - t0) * 1000.0, 2)
+        return RecommendResponse(
+            nextStepIndex=step_info[0].index,
+            nextSide=active_side,
+            nextAction=active_action,
+            nextTeamId=active_team_id,
+            winProb=win_prob,
+            recommendations=candidates[:top_k],
+            availableCount=len(available),
+            fearlessLockedCount=len(state.fearless_lockouts),
+            filterSummary=f"{active_side} · G{game.game_number} · {patch_window}",
+            computeMs=elapsed,
+        )
+
+    def simulate_series(
+        self,
+        state: DraftSeriesState,
+        patch_window: str = "14.22-14.24",
+        iterations: int = 500,
+        seed: int = 42,
+    ) -> SimulateResponse:
+        t0 = time.perf_counter()
+        rng = random.Random(seed)
+        game = get_current_game(state)
+        _, feats = self._store.get_champion_features(state.team_a_id, state.team_b_id, "ALL", None, patch_window)
+
+        win_est = self._estimate_win_prob(
+            game.blue_picks,
+            game.red_picks,
+            game.game_number,
+            feats,
+            sample_size=max((a.global_games for a in feats.values()), default=0),
+        )
+        team_a_is_blue = game.blue_team_id == state.team_a_id
+        current_a_win_prob = win_est.blueWinProb if team_a_is_blue else win_est.redWinProb
+
+        # Role pool depletion increases variance toward deeper comfort rosters.
+        locked_set = {entry.champion_id for entry in state.fearless_lockouts}
+        role_stress: list[RoleStressScore] = []
+        pool_by_role: dict[Role, list[str]] = {r: [] for r in ROLES}
+        for cid in state.champion_pool:
+            pool_by_role[_champion_role(cid)].append(cid)
+
+        a_comfort_remaining = 0
+        b_comfort_remaining = 0
+        for role in ROLES:
+            total_in_role = max(1, len(pool_by_role[role]))
+            a_locked = sum(
+                1 for e in state.fearless_lockouts if e.picked_by_team_id == state.team_a_id and _champion_role(e.champion_id) == role
+            )
+            b_locked = sum(
+                1 for e in state.fearless_lockouts if e.picked_by_team_id == state.team_b_id and _champion_role(e.champion_id) == role
+            )
+            rem = sum(1 for cid in pool_by_role[role] if cid not in locked_set)
+            stress = round((1.0 - (rem / total_in_role)) * 100.0, 1)
+            role_stress.append(
+                RoleStressScore(
+                    role=role,
+                    teamALocked=a_locked,
+                    teamBLocked=b_locked,
+                    remainingViable=rem,
+                    stressPct=stress,
+                )
+            )
+            for cid in pool_by_role[role]:
+                if cid in locked_set:
+                    continue
+                if feats[cid].team_comfort_games >= 2:
+                    a_comfort_remaining += 1
+                if feats[cid].opp_picks >= 2:
+                    b_comfort_remaining += 1
+
+        pool_edge = max(-0.08, min(0.08, (a_comfort_remaining - b_comfort_remaining) * 0.008))
+        counts: dict[str, int] = {"3-0": 0, "3-1": 0, "3-2": 0, "2-3": 0, "1-3": 0, "0-3": 0}
+        a_series_wins = 0
+        total_games = 0
+
+        for _ in range(iterations):
+            aw = state.team_a_wins
+            bw = state.team_b_wins
+            first_game = True
+            blue_is_a = team_a_is_blue
+            while aw < 3 and bw < 3:
+                if first_game and not game.completed:
+                    p_a = current_a_win_prob
+                    first_game = False
+                else:
+                    side_bump = 0.03 if blue_is_a else -0.03
+                    p_a = max(0.15, min(0.85, 0.5 + side_bump + pool_edge + rng.uniform(-0.06, 0.06)))
+                if rng.random() < p_a:
+                    aw += 1
+                else:
+                    bw += 1
+                blue_is_a = not blue_is_a
+            key = f"{aw}-{bw}"
+            counts[key] = counts.get(key, 0) + 1
+            if aw == 3:
+                a_series_wins += 1
+            total_games += aw + bw
+
+        elapsed = round((time.perf_counter() - t0) * 1000.0, 2)
+        return SimulateResponse(
+            teamAId=state.team_a_id,
+            teamBId=state.team_b_id,
+            teamASeriesWinProb=round(a_series_wins / iterations, 4),
+            teamBSeriesWinProb=round(1.0 - (a_series_wins / iterations), 4),
+            expectedGames=round(total_games / iterations, 2),
+            scoreDistribution={k: round(v / iterations, 4) for k, v in counts.items()},
+            roleStress=role_stress,
+            iterations=iterations,
+            seed=seed,
+            computeMs=elapsed,
+        )

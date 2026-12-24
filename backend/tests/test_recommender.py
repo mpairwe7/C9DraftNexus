@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import math
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from c9_draftnexus.analytics.store import AnalyticsStore
+from c9_draftnexus.draft_engine import (
+    apply_draft_action,
+    create_series,
+    get_available_champions,
+    get_current_game,
+    get_fearless_locked_set,
+    record_game_result_and_advance,
+)
+from c9_draftnexus.etl.sample_generator import generate_demo_archives
+from c9_draftnexus.etl.stream_ingest import ingest_jsonl_zst
+from c9_draftnexus.ml.recommender import DraftRecommender
+
+
+@pytest.fixture(scope="module")
+def services(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[AnalyticsStore, DraftRecommender]]:
+    tmp_path: Path = tmp_path_factory.mktemp("recommender")
+    raw = tmp_path / "raw"
+    agg = tmp_path / "agg"
+    ingest_jsonl_zst(generate_demo_archives(raw, seed=202612), db_path=agg / "t.duckdb", parquet_dir=agg)
+    store = AnalyticsStore(agg)
+    rec = DraftRecommender(store)
+    try:
+        yield store, rec
+    finally:
+        store.close()
+
+
+def test_zero_illegal_leakage_across_entire_bo5(
+    services: tuple[AnalyticsStore, DraftRecommender],
+) -> None:
+    store, rec = services
+    created = create_series("rec-bo5", "CLOUD9", "TL", store.get_champion_pool(), blue_team_id="CLOUD9")
+    assert created.ok and created.value is not None
+    state = created.value
+
+    for g_idx in range(3):
+        for _step in range(20):
+            resp = rec.recommend(state, target_team_id="CLOUD9", patch_window="14.22-14.24", top_k=10)
+            assert 0.05 <= resp.winProb.blueWinProb <= 0.95
+            assert abs((resp.winProb.blueWinProb + resp.winProb.redWinProb) - 1.0) < 1e-3
+            assert len(resp.recommendations) > 0
+
+            game = get_current_game(state)
+            illegal = set(get_fearless_locked_set(state))
+            illegal.update(a.champion_id for a in game.actions)
+            available = set(get_available_champions(state))
+
+            for item in resp.recommendations:
+                assert item.championId not in illegal
+                assert item.championId in available
+                assert math.isfinite(item.score)
+                assert math.isfinite(item.winDelta)
+                assert item.evidence.patchWindow == "14.22-14.24"
+                assert item.sampleSize >= 0
+
+            nxt = apply_draft_action(state, resp.recommendations[0].championId)
+            assert nxt.ok and nxt.value is not None
+            state = nxt.value
+
+        winner = "CLOUD9" if g_idx % 2 == 0 else "TL"
+        adv = record_game_result_and_advance(state, winner_team_id=winner)
+        assert adv.ok and adv.value is not None
+        state = adv.value
+
+
+def test_sparse_patch_returns_finite_low_confidence(
+    services: tuple[AnalyticsStore, DraftRecommender],
+) -> None:
+    store, rec = services
+    created = create_series("rec-sparse", "CLOUD9", "TL", store.get_champion_pool(), blue_team_id="CLOUD9")
+    assert created.ok and created.value is not None
+    resp = rec.recommend(created.value, target_team_id="CLOUD9", patch_window="99.99", top_k=6)
+    assert len(resp.recommendations) == 6
+    for item in resp.recommendations:
+        assert item.confidenceTier == "low"
+        assert item.sampleSize == 0
+        assert math.isfinite(item.score)
+        assert math.isfinite(item.winDelta)
+
+
+def test_simulation_is_deterministic_and_normalized(
+    services: tuple[AnalyticsStore, DraftRecommender],
+) -> None:
+    store, rec = services
+    created = create_series("rec-sim", "CLOUD9", "TL", store.get_champion_pool(), blue_team_id="CLOUD9")
+    assert created.ok and created.value is not None
+    s1 = rec.simulate_series(created.value, iterations=300, seed=77)
+    s2 = rec.simulate_series(created.value, iterations=300, seed=77)
+    assert s1.teamASeriesWinProb == s2.teamASeriesWinProb
+    assert s1.scoreDistribution == s2.scoreDistribution
+    assert abs(sum(s1.scoreDistribution.values()) - 1.0) < 1e-2
+    assert 3.0 <= s1.expectedGames <= 5.0
+    assert len(s1.roleStress) == 5

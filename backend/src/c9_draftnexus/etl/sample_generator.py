@@ -34,6 +34,19 @@ def _weighted_pick(rng: random.Random, pool: list[str], preferred: set[str], use
     return rng.choices(candidates, weights=weights, k=1)[0]
 
 
+def _ban_candidates(
+    all_champs: list[str],
+    used: set[str],
+    role_lookup: dict[str, object],
+) -> list[str]:
+    remaining_by_role = {
+        r: sum(1 for ch in CHAMPS_BY_ROLE[r] if ch not in used)
+        for r in ROLES
+    }
+    safe = [c for c in all_champs if c not in used and remaining_by_role[role_lookup[c]] > 2]
+    return safe if safe else [c for c in all_champs if c not in used]
+
+
 def generate_demo_archives(output_dir: Path, seed: int = 202612) -> list[Path]:
     """Write deterministic LoL and VALORANT GRID-schema .jsonl.zst event files into output_dir."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -70,21 +83,12 @@ def generate_demo_archives(output_dir: Path, seed: int = 202612) -> list[Path]:
 
                         blue_bans: list[str] = []
                         red_bans: list[str] = []
-                        # Reserve enough champs per role so Game 5 picks remain legal under full Fearless.
                         role_lookup = {str(c["championId"]): c["role"] for c in LOL_CHAMPIONS}
-                        def _ban_candidates() -> list[str]:
-                            remaining_by_role = {
-                                r: sum(1 for ch in CHAMPS_BY_ROLE[r] if ch not in used)
-                                for r in ROLES
-                            }
-                            safe = [c for c in all_champs if c not in used and remaining_by_role[role_lookup[c]] > 2]
-                            return safe if safe else [c for c in all_champs if c not in used]
-
                         for _ in range(5):
-                            b_ban = _weighted_pick(rng, _ban_candidates(), red_pref, used)
+                            b_ban = _weighted_pick(rng, _ban_candidates(all_champs, used, role_lookup), red_pref, used)
                             used.add(b_ban)
                             blue_bans.append(b_ban)
-                            r_ban = _weighted_pick(rng, _ban_candidates(), blue_pref, used)
+                            r_ban = _weighted_pick(rng, _ban_candidates(all_champs, used, role_lookup), blue_pref, used)
                             used.add(r_ban)
                             red_bans.append(r_ban)
 
