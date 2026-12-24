@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256 repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          rm -rf .git
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic ${AUTH}"
+          git fetch --depth=1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
+          git config --local --unset-all http.https://github.com/.extraheader
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install JS workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Python backend dependencies
+        run: uv sync --directory backend --frozen
+
+      - name: Draft engine typecheck and tests
+        run: |
+          pnpm --filter @c9/draft-engine typecheck
+          pnpm --filter @c9/draft-engine test
+
+      - name: Backend pytest and ruff
+        run: |
+          uv run --directory backend pytest -v
+          uv run --directory backend ruff check src tests ../scripts
+
+      - name: Cross-language Fearless parity
+        run: python3 scripts/check_parity.py
+
+      - name: Blast-radius invariant proofs
+        run: uv run --directory backend python ../scripts/prove_blast_radius.py
+
+      - name: Frontend typecheck, tests, and build
+        run: |
+          pnpm --filter @c9/frontend typecheck
+          pnpm --filter @c9/frontend test
+          pnpm --filter @c9/frontend build
+
+      - name: Verify no raw licensed GRID archives tracked
+        run: |
+          RAW_TRACKED="$(git ls-files backend/data/raw | grep -v '\.gitkeep$' || true)"
+          if [ -n "$RAW_TRACKED" ]; then
+            echo "Raw GRID files tracked in git: $RAW_TRACKED"
+            exit 1
+          fi
