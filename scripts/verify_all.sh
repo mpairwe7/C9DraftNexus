@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+echo "==> 1/7 TypeScript draft engine typecheck & tests"
+pnpm --filter @c9/draft-engine typecheck
+pnpm --filter @c9/draft-engine test
+
+echo "==> 2/7 Python backend pytest"
+uv run --directory backend pytest -v
+
+echo "==> 3/7 Python backend ruff lint"
+uv run --directory backend ruff check src tests
+
+echo "==> 4/7 Cross-language Fearless draft parity"
+python3 scripts/check_parity.py
+
+echo "==> 5/7 Recommender latency benchmark (<100 ms target)"
+uv run --directory backend python tests/bench_recommend.py
+
+echo "==> 6/7 Frontend typecheck, tests & production build"
+pnpm --filter @c9/frontend typecheck
+pnpm --filter @c9/frontend test
+pnpm --filter @c9/frontend build
+
+echo "==> 7/7 Raw licensed data git guard"
+RAW_TRACKED="$(git ls-files backend/data/raw | grep -v '\.gitkeep$' || true)"
+if [[ -n "$RAW_TRACKED" ]]; then
+  echo "ERROR: Raw files tracked in git:"
+  echo "$RAW_TRACKED"
+  exit 1
+fi
+echo "PASS: Zero raw licensed GRID archives tracked in git."
+echo "ALL CHECKS PASSED."
