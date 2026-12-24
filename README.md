@@ -2,15 +2,18 @@
 
 GRID-powered scouting and 20-step Bo5 Fearless draft workstation for Cloud9 League of Legends and VALORANT coaches.
 
+- **Live Demo**: https://c9-draftnexus.vercel.app
+- **Instant Demo (Game 3, 20 Fearless lockouts)**: https://c9-draftnexus.vercel.app/?demo=1
+- **VALORANT Tactical View**: https://c9-draftnexus.vercel.app/?title=valorant
+
 ## Key Capabilities
 
-- **Deterministic 20-step Bo5 Fearless Engine**: Pure zero-dependency TypeScript state machine (`packages/draft-engine`) mirrored in Python (`backend/src/c9_draftnexus/draft_engine.py`) with cross-language parity checked on every CI run.
+- **Deterministic 20-step Bo5 Fearless Engine**: Pure zero-dependency TypeScript state machine (`packages/draft-engine`) mirrored in Python (`backend/src/c9_draftnexus/draft_engine.py`) with 60 distinct Riot champions and cross-language parity checked on every CI run.
 - **Mutual Series Lockouts & Side Swaps**: Champions picked in Games 1..k-1 cannot be picked or banned in Game k+; banned-only champions stay eligible. Per-game Blue/Red side swaps track independently of series score.
-- **Evidence-First Recommendations**: Every ban/pick recommendation is strictly filtered through `get_available_champions`, scores `BAN` actions against the opponent's opposite side, uses empirical-Bayes shrinkage (`prior_n=6`) for sparse slices, and cites `winDelta`, `comfortHit`, `propensity`, exact `sampleSize` (`n`), confidence tier, and filter metadata.
-- **Dual-Title VALORANT Scouting**: Map pool win rates (Attack/Defense splits), Operator tendencies (buy rate, FK/FD ratio, zone sightline SVG heatmap), and utility efficiency vs league baseline with explicit `n` rounds.
-- **Streaming GRID `.jsonl.zst` ETL + DuckDB/Parquet**: Constant-format streaming decompression via `zstandard`, malformed-line resilience, idempotent chunked DuckDB upserts, and precomputed ZSTD-compressed Parquet aggregates. No `GRID_API_KEY` required for demos.
-- **Zero-Friction Instant Demo & Snapshot Mode**: Click **Launch Instant Demo** to load Cloud9 1–1 Team Liquid (Game 3, 20 champions Fearless-locked). Frontend falls back seamlessly to embedded `demoSnapshot.json` when the API is unreachable or returns 5xx.
-- **Bo5 Series Simulator & Coach Brief Export**: Seeded Monte Carlo outcome distribution, Fearless role-pool stress gauges, and one-click Markdown/JSON brief export (including active VALORANT opponent scouting).
+- **Evidence-First Recommendations & AI Sparring**: Strictly filtered through `get_available_champions`, opposite-side `BAN` slicing, matching `sampleSize == evidence.picks`, leave-one-out win-model training with 5-fold CV Brier score, **AI Step** & **Auto-Fill Game** sparring, **Win-Probability Momentum** timeline, and role coverage + composition tag strips.
+- **Dual-Title VALORANT Scouting**: 7 map-specific tactical SVG floorplans, Operator tendencies (buy rate, FK/FD ratio, labeled zone sightline heatmap), utility efficiency vs league baseline, and an automated **Cloud9 Anti-Strat Playbook** citing exact `n`.
+- **Streaming GRID `.jsonl.zst` ETL + DuckDB/Parquet**: `zstandard` streaming decompression, malformed-line resilience, idempotent chunked DuckDB upserts, and ZSTD-compressed Parquet aggregates. No `GRID_API_KEY` required for demos.
+- **Zero-Vulnerability Stack & Snapshot Parity**: `pnpm audit` reports 0 known vulnerabilities (`vitest 5.1.2`, `jsdom 31.3.0`, `recharts 3.11.3`), split Vite bundles (`<500 KB` per chunk), Vercel HTTP security headers, React `ErrorBoundary`, keyboard shortcuts (`Ctrl/Cmd+Z`, `/`, `Esc`, `ArrowLeft`/`ArrowRight`), and full multi-opponent/multi-side offline `Snapshot Mode` parity.
 
 ## Repository Layout
 
@@ -63,6 +66,7 @@ uv run --directory backend python ../scripts/prove_blast_radius.py
 
 ## Documentation
 
+- [Devpost Submission Package](docs/devpost-submission.md)
 - [Architecture](docs/architecture.md)
 - [JetBrains & AI Workflow](docs/ai-workflow.md)
 - [Verification Report](docs/verification-report.md)

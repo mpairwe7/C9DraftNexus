@@ -58,6 +58,7 @@ export interface WinProbEstimate {
   deltaFromNeutral: number;
   sampleSize: number;
   modelSource: string;
+  cvBrierScore?: number | null;
 }
 
 export interface RecommendResponse {
@@ -214,6 +215,7 @@ export interface ChampionPrior {
   globalBans: number;
   teamPicks: number;
   teamWins: number;
+  teamBans?: number;
   oppPicks: number;
   oppWins: number;
   oppBans: number;
@@ -234,8 +236,12 @@ export interface DemoSnapshotPayload {
   initialRecommendations: RecommendResponse;
   initialSimulation: SimulateResponse;
   lolScoutingByOpponent: Record<string, LolScoutingResponse>;
+  lolScoutingByOpponentSide: Record<string, Record<"ALL" | "BLUE" | "RED", LolScoutingResponse>>;
   valorantScoutingByOpponentMap: Record<string, Record<string, ValorantScoutingResponse>>;
   championPriors: Record<string, ChampionPrior>;
+  championPriorsByOpponentSide: Record<string, Record<"ALL" | "BLUE" | "RED", Record<string, ChampionPrior>>>;
+  opponentComfortGames: Record<string, Record<string, number>>;
+  modelCvBrierScore: number | null;
   dataSource: "snapshot";
   gridMode: string;
 }

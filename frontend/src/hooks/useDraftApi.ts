@@ -13,6 +13,10 @@ export function useRecommendationsQuery(series: DraftSeriesState, patchWindow: s
   const setTelemetry = useDraftStore((s) => s.setTelemetry);
   const currentGame = series.games[series.currentGameIndex];
   const actionKey = currentGame?.actions.map((a) => a.championId).join(",") ?? "";
+  const lockoutKey = series.fearlessLockouts
+    .map((e) => `${e.championId}:${e.pickedByTeamId}`)
+    .sort()
+    .join(",");
   const query = useQuery({
     queryKey: [
       "recommendations",
@@ -20,7 +24,7 @@ export function useRecommendationsQuery(series: DraftSeriesState, patchWindow: s
       series.currentGameIndex,
       currentGame?.blueTeamId,
       actionKey,
-      series.fearlessLockouts.length,
+      lockoutKey,
       patchWindow,
     ],
     queryFn: () => fetchRecommendations(series, "CLOUD9", patchWindow, 6),

@@ -115,6 +115,7 @@ class WinProbEstimate(BaseModel):
     deltaFromNeutral: float
     sampleSize: int = Field(ge=0)
     modelSource: str
+    cvBrierScore: float | None = None
 
 
 class RecommendRequest(BaseModel):

@@ -1,4 +1,5 @@
-import { Download, Play, RotateCcw, Shield, Wifi, WifiOff } from "lucide-react";
+import { Shield, Play, RotateCcw, Download, Wifi, WifiOff } from "lucide-react";
+import { useRef } from "react";
 import { DEMO_SNAPSHOT } from "../api/demoSnapshot.ts";
 import type { DataSourceMode, TitleMode } from "../api/types.ts";
 
@@ -35,6 +36,8 @@ export function HeaderBar({
   onExportBrief,
   exporting,
 }: HeaderBarProps) {
+  const lolTabRef = useRef<HTMLButtonElement | null>(null);
+  const valTabRef = useRef<HTMLButtonElement | null>(null);
   const lolOpponents = DEMO_SNAPSHOT.teams.filter(
     (t) => t.teamId !== "CLOUD9" && t.titles.includes("LOL"),
   );
@@ -64,11 +67,23 @@ export function HeaderBar({
             role="tablist"
             aria-label="Game title"
             className="inline-flex rounded-md border border-line bg-panel p-0.5"
+            onKeyDown={(e) => {
+              if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                e.preventDefault();
+                const nextTitle: TitleMode = activeTitle === "LOL" ? "VALORANT" : "LOL";
+                onTitleChange(nextTitle);
+                (nextTitle === "LOL" ? lolTabRef.current : valTabRef.current)?.focus();
+              }
+            }}
           >
             <button
+              ref={lolTabRef}
+              id="tab-lol"
               type="button"
               role="tab"
               aria-selected={activeTitle === "LOL"}
+              aria-controls="panel-lol"
+              tabIndex={activeTitle === "LOL" ? 0 : -1}
               onClick={() => onTitleChange("LOL")}
               className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
                 activeTitle === "LOL"
@@ -79,9 +94,13 @@ export function HeaderBar({
               League of Legends
             </button>
             <button
+              ref={valTabRef}
+              id="tab-valorant"
               type="button"
               role="tab"
               aria-selected={activeTitle === "VALORANT"}
+              aria-controls="panel-valorant"
+              tabIndex={activeTitle === "VALORANT" ? 0 : -1}
               onClick={() => onTitleChange("VALORANT")}
               className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
                 activeTitle === "VALORANT"

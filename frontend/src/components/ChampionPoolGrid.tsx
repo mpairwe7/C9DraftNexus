@@ -61,9 +61,10 @@ export function ChampionPoolGrid({ series, onSelectChampion }: ChampionPoolGridP
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-subtle" aria-hidden="true" />
             <input
+              id="champion-search"
               type="search"
               aria-label="Search champions"
-              placeholder="Search champion..."
+              placeholder="Search champion (/)..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-44 rounded border border-line bg-canvas py-1.5 pl-8 pr-2.5 text-xs text-ink placeholder:text-ink-subtle focus:border-c9"

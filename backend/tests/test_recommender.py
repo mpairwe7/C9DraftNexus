@@ -131,3 +131,12 @@ def test_evidence_side_and_counts_match_and_target_team_validated(
 
     with pytest.raises(ValueError, match="targetTeamId"):
         rec.recommend(state, target_team_id="GENG", patch_window="14.22-14.24", top_k=6)
+
+
+def test_cv_brier_score_is_calibrated_and_finite(
+    services: tuple[AnalyticsStore, DraftRecommender],
+) -> None:
+    _, rec = services
+    assert rec.cv_brier_score is not None
+    assert math.isfinite(rec.cv_brier_score)
+    assert 0.0 < rec.cv_brier_score < 0.30
