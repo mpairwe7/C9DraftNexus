@@ -1,5 +1,5 @@
 import { Check, Copy, Download, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { exportCoachBrief } from "./api/client.ts";
 import type { ExportBriefResponse } from "./api/types.ts";
 import { ChampionPoolGrid } from "./components/ChampionPoolGrid.tsx";
@@ -34,19 +34,31 @@ export function App() {
   const [brief, setBrief] = useState<ExportBriefResponse | null>(null);
   const [exporting, setExporting] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const isLol = store.activeTitle === "LOL";
 
-  const recsQuery = useRecommendationsQuery(store.series, store.patchWindow);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const recsQuery = useRecommendationsQuery(store.series, store.patchWindow, isLol);
   const lolScoutQuery = useLolScoutingQuery(
     store.opponentId,
     store.scoutingSide,
     null,
     store.patchWindow,
+    isLol,
   );
   const valScoutQuery = useValorantScoutingQuery(
     store.valorantOpponentId,
     store.valorantMap,
+    !isLol,
   );
-  const simQuery = useSimulationQuery(store.series, store.patchWindow, simSeed);
+  const simQuery = useSimulationQuery(store.series, store.patchWindow, simSeed, isLol);
 
   async function handleExportBrief() {
     setExporting(true);
@@ -57,6 +69,7 @@ export function App() {
         store.patchWindow,
         store.activeTitle,
         store.valorantMap,
+        store.valorantOpponentId,
       );
       setBrief(res.data);
       store.setTelemetry(res.source, res.latencyMs);
@@ -67,9 +80,16 @@ export function App() {
 
   async function handleCopyMarkdown() {
     if (!brief) return;
-    await navigator.clipboard?.writeText(brief.markdown);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
+    try {
+      await navigator.clipboard?.writeText(brief.markdown);
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setCopied(false);
+    }
   }
 
   return (

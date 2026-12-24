@@ -89,4 +89,57 @@ describe("Fearless Bo5 invariant fuzzing", () => {
     const violations = assertSeriesInvariants(corrupted);
     expect(violations.length).toBeGreaterThanOrEqual(2);
   });
+
+  it("catches diverged pick/ban summaries, non-sequential gameNumber, incomplete winner, and bad lockout metadata", () => {
+    const created = createSeries({
+      seriesId: "corrupt-2",
+      teamAId: "CLOUD9",
+      teamBId: "TL",
+      championPool: vectors.championPool,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    let state = created.value;
+    const baseGame = state.games[0];
+    if (!baseGame) return;
+
+    const diverged = {
+      ...state,
+      games: [
+        {
+          ...baseGame,
+          gameNumber: 3,
+          bluePicks: ["Azir"],
+          winnerTeamId: "CLOUD9",
+        },
+      ],
+    };
+    const v1 = assertSeriesInvariants(diverged);
+    expect(v1.some((msg) => msg.includes("non-sequential gameNumber"))).toBe(true);
+    expect(v1.some((msg) => msg.includes("diverge from actions"))).toBe(true);
+    expect(v1.some((msg) => msg.includes("winnerTeamId=null"))).toBe(true);
+
+    for (let i = 0; i < 20; i += 1) {
+      const champ = vectors.championPool[i];
+      if (!champ) throw new Error("missing champ");
+      const nxt = applyDraftAction(state, champ);
+      expect(nxt.ok).toBe(true);
+      if (!nxt.ok) return;
+      state = nxt.value;
+    }
+    const adv = recordGameResultAndAdvance(state, "CLOUD9");
+    expect(adv.ok).toBe(true);
+    if (!adv.ok) return;
+    const firstLock = adv.value.fearlessLockouts[0];
+    if (!firstLock) return;
+    const badMeta = {
+      ...adv.value,
+      fearlessLockouts: [
+        { ...firstLock, pickedByTeamId: "TL" },
+        ...adv.value.fearlessLockouts.slice(1),
+      ],
+    };
+    expect(assertSeriesInvariants(badMeta).some((msg) => msg.includes("metadata mismatch"))).toBe(true);
+  });
 });

@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.6.0"
+  },
   "scripts": {
     "typecheck": "pnpm --filter @c9/draft-engine typecheck && pnpm --filter @c9/frontend typecheck",
     "test:ts": "pnpm --filter @c9/draft-engine test && pnpm --filter @c9/frontend test",

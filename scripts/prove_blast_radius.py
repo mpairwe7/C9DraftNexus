@@ -96,6 +96,7 @@ def prove_etl_idempotency_and_malformed_safety() -> str:
         c2 = con2.execute("SELECT COUNT(*), SUM(win) FROM raw_lol_champ_events").fetchone()
         con2.close()
         assert s1.malformed_lines == 2, f"Expected 2 malformed lines, got {s1.malformed_lines}"
+        assert c1 is not None and c1[0] > 0, f"Expected non-empty ingest, got {c1}"
         assert c1 == c2, f"Non-idempotent ingest: {c1} != {c2}"
         return f"PASS: malformed_skipped={s1.malformed_lines}, double_ingest_rows_and_wins={c1}."
 

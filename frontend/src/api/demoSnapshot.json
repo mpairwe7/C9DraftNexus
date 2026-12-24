@@ -1279,9 +1279,9 @@
     "nextAction": "BAN",
     "nextTeamId": "CLOUD9",
     "winProb": {
-      "blueWinProb": 0.5069,
-      "redWinProb": 0.4931,
-      "deltaFromNeutral": 0.0069,
+      "blueWinProb": 0.507,
+      "redWinProb": 0.493,
+      "deltaFromNeutral": 0.007,
       "sampleSize": 204,
       "modelSource": "sklearn_logreg_calibrated"
     },
@@ -1291,27 +1291,27 @@
         "displayName": "Xayah",
         "role": "BOT",
         "action": "BAN",
-        "score": 26.21,
-        "winDelta": 0.214,
+        "score": 19.7,
+        "winDelta": 0.1603,
         "comfortHit": 0.442,
-        "propensity": 0.081,
+        "propensity": 0.092,
         "synergyBonus": 0.0,
         "counterBonus": 0.0,
         "sampleSize": 3,
         "confidenceTier": "low",
-        "rationale": "Denies TL priority (propensity 8%, opp WR 74.4%, global n=35).",
+        "rationale": "Denies TL RED priority (propensity 9%, opp WR 66.1%, global n=35).",
         "evidence": {
           "source": "GRID-schema DuckDB",
           "teamId": "CLOUD9",
           "opponentId": "TL",
-          "side": "BLUE",
+          "side": "RED",
           "gameNumber": null,
           "patchWindow": "14.22-14.24",
           "sampleSize": 3,
           "wins": 2,
-          "picks": 2,
-          "bans": 3,
-          "note": "Opponent threat slice TL | BLUE | All games | 14.22-14.24"
+          "picks": 3,
+          "bans": 6,
+          "note": "Opponent threat slice TL | RED | All games | 14.22-14.24"
         }
       },
       {
@@ -1319,111 +1319,111 @@
         "displayName": "Ahri",
         "role": "MID",
         "action": "BAN",
-        "score": 16.16,
-        "winDelta": 0.148,
+        "score": 10.54,
+        "winDelta": 0.0898,
         "comfortHit": 0.783,
-        "propensity": 0.091,
+        "propensity": 0.245,
         "synergyBonus": 0.0,
         "counterBonus": 0.0,
-        "sampleSize": 5,
-        "confidenceTier": "low",
-        "rationale": "Denies TL priority (propensity 9%, opp WR 65.1%, global n=36).",
+        "sampleSize": 8,
+        "confidenceTier": "medium",
+        "rationale": "Denies TL RED priority (propensity 25%, opp WR 56.1%, global n=36).",
         "evidence": {
           "source": "GRID-schema DuckDB",
           "teamId": "CLOUD9",
           "opponentId": "TL",
-          "side": "BLUE",
+          "side": "RED",
           "gameNumber": null,
           "patchWindow": "14.22-14.24",
-          "sampleSize": 5,
-          "wins": 2,
-          "picks": 3,
+          "sampleSize": 8,
+          "wins": 4,
+          "picks": 8,
           "bans": 2,
-          "note": "Opponent threat slice TL | BLUE | All games | 14.22-14.24"
+          "note": "Opponent threat slice TL | RED | All games | 14.22-14.24"
         }
       },
       {
-        "championId": "Ambessa",
-        "displayName": "Ambessa",
-        "role": "TOP",
+        "championId": "Corki",
+        "displayName": "Corki",
+        "role": "MID",
         "action": "BAN",
-        "score": 14.44,
-        "winDelta": 0.1265,
-        "comfortHit": 1.0,
-        "propensity": 0.12,
+        "score": 9.7,
+        "winDelta": 0.0918,
+        "comfortHit": 0.825,
+        "propensity": 0.031,
         "synergyBonus": 0.0,
         "counterBonus": 0.0,
-        "sampleSize": 7,
-        "confidenceTier": "medium",
-        "rationale": "Denies TL priority (propensity 12%, opp WR 64.7%, global n=28).",
+        "sampleSize": 1,
+        "confidenceTier": "low",
+        "rationale": "Denies TL RED priority (propensity 3%, opp WR 61.4%, global n=34).",
         "evidence": {
           "source": "GRID-schema DuckDB",
           "teamId": "CLOUD9",
           "opponentId": "TL",
-          "side": "BLUE",
+          "side": "RED",
           "gameNumber": null,
           "patchWindow": "14.22-14.24",
-          "sampleSize": 7,
+          "sampleSize": 1,
           "wins": 1,
           "picks": 1,
-          "bans": 8,
-          "note": "Opponent threat slice TL | BLUE | All games | 14.22-14.24"
+          "bans": 9,
+          "note": "Opponent threat slice TL | RED | All games | 14.22-14.24"
         }
       },
       {
-        "championId": "Nautilus",
-        "displayName": "Nautilus",
-        "role": "SUP",
+        "championId": "CorkiBot",
+        "displayName": "Corki (Bot)",
+        "role": "BOT",
         "action": "BAN",
-        "score": 12.87,
-        "winDelta": 0.1054,
-        "comfortHit": 0.752,
-        "propensity": 0.148,
+        "score": 8.74,
+        "winDelta": 0.0822,
+        "comfortHit": 0.822,
+        "propensity": 0.123,
         "synergyBonus": 0.0,
         "counterBonus": 0.0,
-        "sampleSize": 9,
-        "confidenceTier": "medium",
-        "rationale": "Denies TL priority (propensity 15%, opp WR 64.9%, global n=36).",
+        "sampleSize": 4,
+        "confidenceTier": "low",
+        "rationale": "Denies TL RED priority (propensity 12%, opp WR 56.7%, global n=30).",
         "evidence": {
           "source": "GRID-schema DuckDB",
           "teamId": "CLOUD9",
           "opponentId": "TL",
-          "side": "BLUE",
+          "side": "RED",
           "gameNumber": null,
           "patchWindow": "14.22-14.24",
-          "sampleSize": 9,
-          "wins": 4,
-          "picks": 5,
+          "sampleSize": 4,
+          "wins": 2,
+          "picks": 4,
           "bans": 3,
-          "note": "Opponent threat slice TL | BLUE | All games | 14.22-14.24"
+          "note": "Opponent threat slice TL | RED | All games | 14.22-14.24"
         }
       },
       {
-        "championId": "Gragas",
-        "displayName": "Gragas",
+        "championId": "Gnar",
+        "displayName": "Gnar",
         "role": "TOP",
         "action": "BAN",
-        "score": 12.42,
-        "winDelta": 0.1101,
+        "score": 7.17,
+        "winDelta": 0.056,
         "comfortHit": 0.682,
-        "propensity": 0.089,
+        "propensity": 0.214,
         "synergyBonus": 0.0,
         "counterBonus": 0.0,
         "sampleSize": 7,
         "confidenceTier": "medium",
-        "rationale": "Denies TL priority (propensity 9%, opp WR 63.7%, global n=35).",
+        "rationale": "Denies TL RED priority (propensity 21%, opp WR 56.0%, global n=36).",
         "evidence": {
           "source": "GRID-schema DuckDB",
           "teamId": "CLOUD9",
           "opponentId": "TL",
-          "side": "BLUE",
+          "side": "RED",
           "gameNumber": null,
           "patchWindow": "14.22-14.24",
           "sampleSize": 7,
-          "wins": 3,
-          "picks": 4,
-          "bans": 0,
-          "note": "Opponent threat slice TL | BLUE | All games | 14.22-14.24"
+          "wins": 4,
+          "picks": 7,
+          "bans": 2,
+          "note": "Opponent threat slice TL | RED | All games | 14.22-14.24"
         }
       },
       {
@@ -1431,34 +1431,34 @@
         "displayName": "Aurora",
         "role": "TOP",
         "action": "BAN",
-        "score": 10.86,
-        "winDelta": 0.098,
+        "score": 6.18,
+        "winDelta": 0.0584,
         "comfortHit": 0.682,
-        "propensity": 0.104,
+        "propensity": 0.123,
         "synergyBonus": 0.0,
         "counterBonus": 0.0,
-        "sampleSize": 5,
+        "sampleSize": 4,
         "confidenceTier": "low",
-        "rationale": "Denies TL priority (propensity 10%, opp WR 60.8%, global n=32).",
+        "rationale": "Denies TL RED priority (propensity 12%, opp WR 54.7%, global n=32).",
         "evidence": {
           "source": "GRID-schema DuckDB",
           "teamId": "CLOUD9",
           "opponentId": "TL",
-          "side": "BLUE",
+          "side": "RED",
           "gameNumber": null,
           "patchWindow": "14.22-14.24",
-          "sampleSize": 5,
+          "sampleSize": 4,
           "wins": 2,
-          "picks": 3,
-          "bans": 3,
-          "note": "Opponent threat slice TL | BLUE | All games | 14.22-14.24"
+          "picks": 4,
+          "bans": 4,
+          "note": "Opponent threat slice TL | RED | All games | 14.22-14.24"
         }
       }
     ],
     "availableCount": 38,
     "fearlessLockedCount": 20,
     "filterSummary": "BLUE \u00b7 G3 \u00b7 14.22-14.24",
-    "computeMs": 11.75
+    "computeMs": 6.96
   },
   "initialSimulation": {
     "teamAId": "CLOUD9",
@@ -1513,7 +1513,7 @@
     ],
     "iterations": 400,
     "seed": 42,
-    "computeMs": 10.49
+    "computeMs": 10.75
   },
   "lolScoutingByOpponent": {
     "TL": {
@@ -1574,22 +1574,6 @@
           "confidenceTier": "medium"
         },
         {
-          "championId": "Nautilus",
-          "displayName": "Nautilus",
-          "role": "SUP",
-          "games": 81,
-          "picks": 9,
-          "bans": 8,
-          "wins": 5,
-          "pickRate": 0.111,
-          "banRate": 0.099,
-          "winRate": 0.533,
-          "presenceRate": 0.21,
-          "blueWinRate": 0.688,
-          "redWinRate": 0.357,
-          "confidenceTier": "medium"
-        },
-        {
           "championId": "Orianna",
           "displayName": "Orianna",
           "role": "MID",
@@ -1603,6 +1587,22 @@
           "presenceRate": 0.21,
           "blueWinRate": 0.562,
           "redWinRate": 0.5,
+          "confidenceTier": "medium"
+        },
+        {
+          "championId": "Nautilus",
+          "displayName": "Nautilus",
+          "role": "SUP",
+          "games": 81,
+          "picks": 9,
+          "bans": 8,
+          "wins": 5,
+          "pickRate": 0.111,
+          "banRate": 0.099,
+          "winRate": 0.533,
+          "presenceRate": 0.21,
+          "blueWinRate": 0.688,
+          "redWinRate": 0.357,
           "confidenceTier": "medium"
         },
         {
@@ -1622,22 +1622,6 @@
           "confidenceTier": "medium"
         },
         {
-          "championId": "Renata",
-          "displayName": "Renata Glasc",
-          "role": "SUP",
-          "games": 81,
-          "picks": 7,
-          "bans": 10,
-          "wins": 2,
-          "pickRate": 0.086,
-          "banRate": 0.123,
-          "winRate": 0.385,
-          "presenceRate": 0.21,
-          "blueWinRate": 0.417,
-          "redWinRate": 0.357,
-          "confidenceTier": "medium"
-        },
-        {
           "championId": "Corki",
           "displayName": "Corki",
           "role": "MID",
@@ -1651,6 +1635,22 @@
           "presenceRate": 0.21,
           "blueWinRate": 0.389,
           "redWinRate": 0.625,
+          "confidenceTier": "medium"
+        },
+        {
+          "championId": "Renata",
+          "displayName": "Renata Glasc",
+          "role": "SUP",
+          "games": 81,
+          "picks": 7,
+          "bans": 10,
+          "wins": 2,
+          "pickRate": 0.086,
+          "banRate": 0.123,
+          "winRate": 0.385,
+          "presenceRate": 0.21,
+          "blueWinRate": 0.417,
+          "redWinRate": 0.357,
           "confidenceTier": "medium"
         },
         {
@@ -1702,22 +1702,6 @@
           "confidenceTier": "medium"
         },
         {
-          "championId": "Pantheon",
-          "displayName": "Pantheon",
-          "role": "JNG",
-          "games": 81,
-          "picks": 7,
-          "bans": 9,
-          "wins": 3,
-          "pickRate": 0.086,
-          "banRate": 0.111,
-          "winRate": 0.462,
-          "presenceRate": 0.198,
-          "blueWinRate": 0.375,
-          "redWinRate": 0.5,
-          "confidenceTier": "medium"
-        },
-        {
           "championId": "Yone",
           "displayName": "Yone",
           "role": "MID",
@@ -1731,6 +1715,22 @@
           "presenceRate": 0.198,
           "blueWinRate": 0.5,
           "redWinRate": 0.25,
+          "confidenceTier": "medium"
+        },
+        {
+          "championId": "Pantheon",
+          "displayName": "Pantheon",
+          "role": "JNG",
+          "games": 81,
+          "picks": 7,
+          "bans": 9,
+          "wins": 3,
+          "pickRate": 0.086,
+          "banRate": 0.111,
+          "winRate": 0.462,
+          "presenceRate": 0.198,
+          "blueWinRate": 0.375,
+          "redWinRate": 0.5,
           "confidenceTier": "medium"
         },
         {
@@ -1934,17 +1934,6 @@
           "comfortScore": 100.0
         },
         {
-          "playerName": "APA",
-          "role": "MID",
-          "championId": "Ahri",
-          "displayName": "Ahri",
-          "games": 11,
-          "wins": 6,
-          "winRate": 0.545,
-          "kda": 3.93,
-          "comfortScore": 100.0
-        },
-        {
           "playerName": "Impact",
           "role": "TOP",
           "championId": "Gnar",
@@ -1953,6 +1942,17 @@
           "wins": 6,
           "winRate": 0.545,
           "kda": 3.94,
+          "comfortScore": 100.0
+        },
+        {
+          "playerName": "APA",
+          "role": "MID",
+          "championId": "Ahri",
+          "displayName": "Ahri",
+          "games": 11,
+          "wins": 6,
+          "winRate": 0.545,
+          "kda": 3.93,
           "comfortScore": 100.0
         },
         {
@@ -1967,17 +1967,6 @@
           "comfortScore": 100.0
         },
         {
-          "playerName": "UmTi",
-          "role": "JNG",
-          "championId": "Skarner",
-          "displayName": "Skarner",
-          "games": 10,
-          "wins": 4,
-          "winRate": 0.4,
-          "kda": 3.63,
-          "comfortScore": 100.0
-        },
-        {
           "playerName": "Impact",
           "role": "TOP",
           "championId": "Renekton",
@@ -1986,6 +1975,17 @@
           "wins": 4,
           "winRate": 0.4,
           "kda": 3.69,
+          "comfortScore": 100.0
+        },
+        {
+          "playerName": "UmTi",
+          "role": "JNG",
+          "championId": "Skarner",
+          "displayName": "Skarner",
+          "games": 10,
+          "wins": 4,
+          "winRate": 0.4,
+          "kda": 3.63,
           "comfortScore": 100.0
         },
         {
@@ -2011,17 +2011,6 @@
           "comfortScore": 100.0
         },
         {
-          "playerName": "APA",
-          "role": "MID",
-          "championId": "Taliyah",
-          "displayName": "Taliyah",
-          "games": 9,
-          "wins": 5,
-          "winRate": 0.556,
-          "kda": 4.03,
-          "comfortScore": 100.0
-        },
-        {
           "playerName": "CoreJJ",
           "role": "SUP",
           "championId": "Nautilus",
@@ -2044,15 +2033,15 @@
           "comfortScore": 100.0
         },
         {
-          "playerName": "CoreJJ",
-          "role": "SUP",
-          "championId": "Rell",
-          "displayName": "Rell",
+          "playerName": "APA",
+          "role": "MID",
+          "championId": "Taliyah",
+          "displayName": "Taliyah",
           "games": 9,
-          "wins": 2,
-          "winRate": 0.222,
-          "kda": 3.22,
-          "comfortScore": 97.5
+          "wins": 5,
+          "winRate": 0.556,
+          "kda": 4.03,
+          "comfortScore": 100.0
         },
         {
           "playerName": "APA",
@@ -2066,6 +2055,17 @@
           "comfortScore": 98.5
         },
         {
+          "playerName": "CoreJJ",
+          "role": "SUP",
+          "championId": "Rell",
+          "displayName": "Rell",
+          "games": 9,
+          "wins": 2,
+          "winRate": 0.222,
+          "kda": 3.22,
+          "comfortScore": 97.5
+        },
+        {
           "playerName": "UmTi",
           "role": "JNG",
           "championId": "Sejuani",
@@ -2077,17 +2077,6 @@
           "comfortScore": 100.0
         },
         {
-          "playerName": "UmTi",
-          "role": "JNG",
-          "championId": "Wukong",
-          "displayName": "Wukong",
-          "games": 8,
-          "wins": 4,
-          "winRate": 0.5,
-          "kda": 3.75,
-          "comfortScore": 98.4
-        },
-        {
           "playerName": "Yeon",
           "role": "BOT",
           "championId": "CorkiBot",
@@ -2097,6 +2086,17 @@
           "winRate": 0.5,
           "kda": 3.47,
           "comfortScore": 97.7
+        },
+        {
+          "playerName": "UmTi",
+          "role": "JNG",
+          "championId": "Wukong",
+          "displayName": "Wukong",
+          "games": 8,
+          "wins": 4,
+          "winRate": 0.5,
+          "kda": 3.75,
+          "comfortScore": 98.4
         },
         {
           "playerName": "Impact",
@@ -2121,17 +2121,6 @@
           "comfortScore": 93.0
         },
         {
-          "playerName": "APA",
-          "role": "MID",
-          "championId": "Hwei",
-          "displayName": "Hwei",
-          "games": 8,
-          "wins": 2,
-          "winRate": 0.25,
-          "kda": 3.47,
-          "comfortScore": 90.7
-        },
-        {
           "playerName": "CoreJJ",
           "role": "SUP",
           "championId": "Neeko",
@@ -2141,6 +2130,17 @@
           "winRate": 0.25,
           "kda": 3.15,
           "comfortScore": 89.9
+        },
+        {
+          "playerName": "APA",
+          "role": "MID",
+          "championId": "Hwei",
+          "displayName": "Hwei",
+          "games": 8,
+          "wins": 2,
+          "winRate": 0.25,
+          "kda": 3.47,
+          "comfortScore": 90.7
         },
         {
           "playerName": "Impact",
@@ -2176,15 +2176,15 @@
           "comfortScore": 88.1
         },
         {
-          "playerName": "APA",
-          "role": "MID",
-          "championId": "Corki",
-          "displayName": "Corki",
+          "playerName": "CoreJJ",
+          "role": "SUP",
+          "championId": "Braum",
+          "displayName": "Braum",
           "games": 7,
           "wins": 3,
           "winRate": 0.429,
-          "kda": 3.54,
-          "comfortScore": 87.4
+          "kda": 3.44,
+          "comfortScore": 87.2
         }
       ],
       "recentSeries": [
@@ -2531,22 +2531,6 @@
           "confidenceTier": "medium"
         },
         {
-          "championId": "Vi",
-          "displayName": "Vi",
-          "role": "JNG",
-          "games": 81,
-          "picks": 8,
-          "bans": 8,
-          "wins": 6,
-          "pickRate": 0.099,
-          "banRate": 0.099,
-          "winRate": 0.643,
-          "presenceRate": 0.198,
-          "blueWinRate": 0.688,
-          "redWinRate": 0.583,
-          "confidenceTier": "medium"
-        },
-        {
           "championId": "MissFortune",
           "displayName": "Miss Fortune",
           "role": "BOT",
@@ -2560,6 +2544,22 @@
           "presenceRate": 0.198,
           "blueWinRate": 0.5,
           "redWinRate": 0.5,
+          "confidenceTier": "medium"
+        },
+        {
+          "championId": "Vi",
+          "displayName": "Vi",
+          "role": "JNG",
+          "games": 81,
+          "picks": 8,
+          "bans": 8,
+          "wins": 6,
+          "pickRate": 0.099,
+          "banRate": 0.099,
+          "winRate": 0.643,
+          "presenceRate": 0.198,
+          "blueWinRate": 0.688,
+          "redWinRate": 0.583,
           "confidenceTier": "medium"
         },
         {
@@ -2754,17 +2754,6 @@
           "comfortScore": 100.0
         },
         {
-          "playerName": "Quad",
-          "role": "MID",
-          "championId": "Ahri",
-          "displayName": "Ahri",
-          "games": 10,
-          "wins": 5,
-          "winRate": 0.5,
-          "kda": 4.05,
-          "comfortScore": 100.0
-        },
-        {
           "playerName": "Massu",
           "role": "BOT",
           "championId": "Ashe",
@@ -2773,6 +2762,17 @@
           "wins": 5,
           "winRate": 0.5,
           "kda": 3.35,
+          "comfortScore": 100.0
+        },
+        {
+          "playerName": "Quad",
+          "role": "MID",
+          "championId": "Ahri",
+          "displayName": "Ahri",
+          "games": 10,
+          "wins": 5,
+          "winRate": 0.5,
+          "kda": 4.05,
           "comfortScore": 100.0
         },
         {
@@ -2831,6 +2831,17 @@
           "comfortScore": 100.0
         },
         {
+          "playerName": "Quad",
+          "role": "MID",
+          "championId": "Galio",
+          "displayName": "Galio",
+          "games": 8,
+          "wins": 5,
+          "winRate": 0.625,
+          "kda": 3.9,
+          "comfortScore": 100.0
+        },
+        {
           "playerName": "Bwipo",
           "role": "TOP",
           "championId": "KSante",
@@ -2853,15 +2864,15 @@
           "comfortScore": 100.0
         },
         {
-          "playerName": "Quad",
-          "role": "MID",
-          "championId": "Galio",
-          "displayName": "Galio",
+          "playerName": "Massu",
+          "role": "BOT",
+          "championId": "MissFortune",
+          "displayName": "Miss Fortune",
           "games": 8,
-          "wins": 5,
-          "winRate": 0.625,
-          "kda": 3.9,
-          "comfortScore": 100.0
+          "wins": 4,
+          "winRate": 0.5,
+          "kda": 3.84,
+          "comfortScore": 98.6
         },
         {
           "playerName": "Massu",
@@ -2886,17 +2897,6 @@
           "comfortScore": 98.7
         },
         {
-          "playerName": "Massu",
-          "role": "BOT",
-          "championId": "MissFortune",
-          "displayName": "Miss Fortune",
-          "games": 8,
-          "wins": 4,
-          "winRate": 0.5,
-          "kda": 3.84,
-          "comfortScore": 98.6
-        },
-        {
           "playerName": "Quad",
           "role": "MID",
           "championId": "Orianna",
@@ -2908,17 +2908,6 @@
           "comfortScore": 90.1
         },
         {
-          "playerName": "Inspired",
-          "role": "JNG",
-          "championId": "Wukong",
-          "displayName": "Wukong",
-          "games": 7,
-          "wins": 5,
-          "winRate": 0.714,
-          "kda": 4.18,
-          "comfortScore": 96.7
-        },
-        {
           "playerName": "Busio",
           "role": "SUP",
           "championId": "Leona",
@@ -2928,6 +2917,17 @@
           "winRate": 0.714,
           "kda": 4.63,
           "comfortScore": 97.8
+        },
+        {
+          "playerName": "Inspired",
+          "role": "JNG",
+          "championId": "Wukong",
+          "displayName": "Wukong",
+          "games": 7,
+          "wins": 5,
+          "winRate": 0.714,
+          "kda": 4.18,
+          "comfortScore": 96.7
         },
         {
           "playerName": "Busio",
@@ -3296,22 +3296,6 @@
           "confidenceTier": "medium"
         },
         {
-          "championId": "Xayah",
-          "displayName": "Xayah",
-          "role": "BOT",
-          "games": 83,
-          "picks": 7,
-          "bans": 9,
-          "wins": 6,
-          "pickRate": 0.084,
-          "banRate": 0.108,
-          "winRate": 0.692,
-          "presenceRate": 0.193,
-          "blueWinRate": 0.583,
-          "redWinRate": 0.786,
-          "confidenceTier": "medium"
-        },
-        {
           "championId": "Sejuani",
           "displayName": "Sejuani",
           "role": "JNG",
@@ -3325,6 +3309,22 @@
           "presenceRate": 0.193,
           "blueWinRate": 0.188,
           "redWinRate": 0.3,
+          "confidenceTier": "medium"
+        },
+        {
+          "championId": "Xayah",
+          "displayName": "Xayah",
+          "role": "BOT",
+          "games": 83,
+          "picks": 7,
+          "bans": 9,
+          "wins": 6,
+          "pickRate": 0.084,
+          "banRate": 0.108,
+          "winRate": 0.692,
+          "presenceRate": 0.193,
+          "blueWinRate": 0.583,
+          "redWinRate": 0.786,
           "confidenceTier": "medium"
         },
         {
@@ -3344,22 +3344,6 @@
           "confidenceTier": "low"
         },
         {
-          "championId": "Nocturne",
-          "displayName": "Nocturne",
-          "role": "JNG",
-          "games": 83,
-          "picks": 9,
-          "bans": 6,
-          "wins": 6,
-          "pickRate": 0.108,
-          "banRate": 0.072,
-          "winRate": 0.6,
-          "presenceRate": 0.181,
-          "blueWinRate": 0.562,
-          "redWinRate": 0.643,
-          "confidenceTier": "medium"
-        },
-        {
           "championId": "Rakan",
           "displayName": "Rakan",
           "role": "SUP",
@@ -3373,6 +3357,22 @@
           "presenceRate": 0.181,
           "blueWinRate": 0.5,
           "redWinRate": 0.438,
+          "confidenceTier": "medium"
+        },
+        {
+          "championId": "Nocturne",
+          "displayName": "Nocturne",
+          "role": "JNG",
+          "games": 83,
+          "picks": 9,
+          "bans": 6,
+          "wins": 6,
+          "pickRate": 0.108,
+          "banRate": 0.072,
+          "winRate": 0.6,
+          "presenceRate": 0.181,
+          "blueWinRate": 0.562,
+          "redWinRate": 0.643,
           "confidenceTier": "medium"
         },
         {
@@ -3486,17 +3486,6 @@
           "comfortScore": 100.0
         },
         {
-          "playerName": "Keria",
-          "role": "SUP",
-          "championId": "Bard",
-          "displayName": "Bard",
-          "games": 10,
-          "wins": 8,
-          "winRate": 0.8,
-          "kda": 4.33,
-          "comfortScore": 100.0
-        },
-        {
           "playerName": "Faker",
           "role": "MID",
           "championId": "Hwei",
@@ -3505,6 +3494,17 @@
           "wins": 8,
           "winRate": 0.8,
           "kda": 4.7,
+          "comfortScore": 100.0
+        },
+        {
+          "playerName": "Keria",
+          "role": "SUP",
+          "championId": "Bard",
+          "displayName": "Bard",
+          "games": 10,
+          "wins": 8,
+          "winRate": 0.8,
+          "kda": 4.33,
           "comfortScore": 100.0
         },
         {
@@ -3541,17 +3541,6 @@
           "comfortScore": 100.0
         },
         {
-          "playerName": "Oner",
-          "role": "JNG",
-          "championId": "Nocturne",
-          "displayName": "Nocturne",
-          "games": 9,
-          "wins": 6,
-          "winRate": 0.667,
-          "kda": 3.88,
-          "comfortScore": 100.0
-        },
-        {
           "playerName": "Gumayusi",
           "role": "BOT",
           "championId": "Ashe",
@@ -3560,6 +3549,17 @@
           "wins": 6,
           "winRate": 0.667,
           "kda": 3.89,
+          "comfortScore": 100.0
+        },
+        {
+          "playerName": "Oner",
+          "role": "JNG",
+          "championId": "Nocturne",
+          "displayName": "Nocturne",
+          "games": 9,
+          "wins": 6,
+          "winRate": 0.667,
+          "kda": 3.88,
           "comfortScore": 100.0
         },
         {
@@ -3585,17 +3585,6 @@
           "comfortScore": 100.0
         },
         {
-          "playerName": "Gumayusi",
-          "role": "BOT",
-          "championId": "Kalista",
-          "displayName": "Kalista",
-          "games": 9,
-          "wins": 4,
-          "winRate": 0.444,
-          "kda": 3.57,
-          "comfortScore": 100.0
-        },
-        {
           "playerName": "Keria",
           "role": "SUP",
           "championId": "Rakan",
@@ -3604,6 +3593,17 @@
           "wins": 4,
           "winRate": 0.444,
           "kda": 3.62,
+          "comfortScore": 100.0
+        },
+        {
+          "playerName": "Gumayusi",
+          "role": "BOT",
+          "championId": "Kalista",
+          "displayName": "Kalista",
+          "games": 9,
+          "wins": 4,
+          "winRate": 0.444,
+          "kda": 3.57,
           "comfortScore": 100.0
         },
         {
@@ -3631,17 +3631,6 @@
         {
           "playerName": "Keria",
           "role": "SUP",
-          "championId": "Renata",
-          "displayName": "Renata Glasc",
-          "games": 8,
-          "wins": 5,
-          "winRate": 0.625,
-          "kda": 4.11,
-          "comfortScore": 100.0
-        },
-        {
-          "playerName": "Keria",
-          "role": "SUP",
           "championId": "PoppySup",
           "displayName": "Poppy (Sup)",
           "games": 8,
@@ -3662,10 +3651,21 @@
           "comfortScore": 100.0
         },
         {
-          "playerName": "Gumayusi",
-          "role": "BOT",
-          "championId": "Jhin",
-          "displayName": "Jhin",
+          "playerName": "Keria",
+          "role": "SUP",
+          "championId": "Renata",
+          "displayName": "Renata Glasc",
+          "games": 8,
+          "wins": 5,
+          "winRate": 0.625,
+          "kda": 4.11,
+          "comfortScore": 100.0
+        },
+        {
+          "playerName": "Keria",
+          "role": "SUP",
+          "championId": "TahmKench",
+          "displayName": "Tahm Kench",
           "games": 8,
           "wins": 4,
           "winRate": 0.5,
@@ -3673,10 +3673,10 @@
           "comfortScore": 98.0
         },
         {
-          "playerName": "Keria",
-          "role": "SUP",
-          "championId": "TahmKench",
-          "displayName": "Tahm Kench",
+          "playerName": "Gumayusi",
+          "role": "BOT",
+          "championId": "Jhin",
+          "displayName": "Jhin",
           "games": 8,
           "wins": 4,
           "winRate": 0.5,
@@ -3706,15 +3706,15 @@
           "comfortScore": 100.0
         },
         {
-          "playerName": "Oner",
-          "role": "JNG",
-          "championId": "LeeSin",
-          "displayName": "Lee Sin",
+          "playerName": "Gumayusi",
+          "role": "BOT",
+          "championId": "Caitlyn",
+          "displayName": "Caitlyn",
           "games": 7,
           "wins": 4,
           "winRate": 0.571,
-          "kda": 4.01,
-          "comfortScore": 92.4
+          "kda": 4.3,
+          "comfortScore": 93.2
         }
       ],
       "recentSeries": [
@@ -4416,6 +4416,17 @@
           "comfortScore": 97.0
         },
         {
+          "playerName": "Peyz",
+          "role": "BOT",
+          "championId": "Xayah",
+          "displayName": "Xayah",
+          "games": 7,
+          "wins": 4,
+          "winRate": 0.571,
+          "kda": 3.66,
+          "comfortScore": 91.6
+        },
+        {
           "playerName": "Lehends",
           "role": "SUP",
           "championId": "Lulu",
@@ -4438,15 +4449,15 @@
           "comfortScore": 91.6
         },
         {
-          "playerName": "Peyz",
-          "role": "BOT",
-          "championId": "Xayah",
-          "displayName": "Xayah",
+          "playerName": "Chovy",
+          "role": "MID",
+          "championId": "Yone",
+          "displayName": "Yone",
           "games": 7,
-          "wins": 4,
-          "winRate": 0.571,
-          "kda": 3.66,
-          "comfortScore": 91.6
+          "wins": 3,
+          "winRate": 0.429,
+          "kda": 3.22,
+          "comfortScore": 86.6
         },
         {
           "playerName": "Canyon",
@@ -4458,17 +4469,6 @@
           "winRate": 0.429,
           "kda": 3.13,
           "comfortScore": 86.4
-        },
-        {
-          "playerName": "Chovy",
-          "role": "MID",
-          "championId": "Yone",
-          "displayName": "Yone",
-          "games": 7,
-          "wins": 3,
-          "winRate": 0.429,
-          "kda": 3.22,
-          "comfortScore": 86.6
         },
         {
           "playerName": "Canyon",

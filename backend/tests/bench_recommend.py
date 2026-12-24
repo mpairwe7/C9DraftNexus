@@ -46,12 +46,17 @@ async def run_benchmark() -> None:
         work_items_verified = 0
 
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            app.state.recommender.recommend(engine_state, "CLOUD9", "14.22-14.24", top_k=6)
-            warm_r = await client.post(
+            app.state.store.clear_cache()
+            t_cold0 = time.perf_counter()
+            cold_r = await client.post(
                 "/api/draft/recommend",
                 json={"state": demo_state.model_dump(), "targetTeamId": "CLOUD9", "patchWindow": "14.22-14.24", "topK": 6},
             )
-            assert warm_r.status_code == 200
+            cold_ms = (time.perf_counter() - t_cold0) * 1000.0
+            assert cold_r.status_code == 200
+            assert "X-Process-Time-Ms" in cold_r.headers
+
+            app.state.recommender.recommend(engine_state, "CLOUD9", "14.22-14.24", top_k=6)
 
             payload = {"state": demo_state.model_dump(), "targetTeamId": "CLOUD9", "patchWindow": "14.22-14.24", "topK": 6}
             runs = 9
@@ -78,7 +83,10 @@ async def run_benchmark() -> None:
                     else:
                         work_items_verified += len(recs)
                 http_times.append(http_ms)
-                header_times.append(float(resp.headers.get("X-Process-Time-Ms", "0")))
+                if "X-Process-Time-Ms" not in resp.headers:
+                    errors += 1
+                else:
+                    header_times.append(float(resp.headers["X-Process-Time-Ms"]))
 
         d_med = statistics.median(direct_times)
         h_med = statistics.median(http_times)
@@ -90,6 +98,9 @@ async def run_benchmark() -> None:
         print(
             f"DIRECT_RECOMMENDER: median={d_med:.2f} ms | p95={_pct(direct_times, 95):.2f} ms | "
             f"range={min(direct_times):.2f}-{max(direct_times):.2f} ms"
+        )
+        print(
+            f"FASTAPI_COLD_MISS:  single={cold_ms:.2f} ms (DuckDB query path, uncached)"
         )
         print(
             f"FASTAPI_ASGI_E2E:   median={h_med:.2f} ms | p95={_pct(http_times, 95):.2f} ms | "

@@ -9,21 +9,24 @@ import {
 } from "../api/client.ts";
 import { useDraftStore } from "../store/draftStore.ts";
 
-export function useRecommendationsQuery(series: DraftSeriesState, patchWindow: string) {
+export function useRecommendationsQuery(series: DraftSeriesState, patchWindow: string, enabled = true) {
   const setTelemetry = useDraftStore((s) => s.setTelemetry);
+  const currentGame = series.games[series.currentGameIndex];
+  const actionKey = currentGame?.actions.map((a) => a.championId).join(",") ?? "";
   const query = useQuery({
     queryKey: [
       "recommendations",
       series.seriesId,
       series.currentGameIndex,
-      series.games[series.currentGameIndex]?.blueTeamId,
-      series.games[series.currentGameIndex]?.actions.length ?? 0,
+      currentGame?.blueTeamId,
+      actionKey,
       series.fearlessLockouts.length,
       patchWindow,
     ],
     queryFn: () => fetchRecommendations(series, "CLOUD9", patchWindow, 6),
     placeholderData: keepPreviousData,
     staleTime: 10_000,
+    enabled,
   });
 
   useEffect(() => {
@@ -40,25 +43,30 @@ export function useLolScoutingQuery(
   side: "BLUE" | "RED" | "ALL",
   gameNumber: number | null,
   patchWindow: string,
+  enabled = true,
 ) {
   return useQuery({
     queryKey: ["scouting", "lol", opponentId, side, gameNumber, patchWindow],
     queryFn: () => fetchLolScouting("CLOUD9", opponentId, side, gameNumber, patchWindow),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+    enabled,
   });
 }
 
-export function useValorantScoutingQuery(opponentId: string, mapName: string) {
+export function useValorantScoutingQuery(opponentId: string, mapName: string, enabled = true) {
   return useQuery({
     queryKey: ["scouting", "valorant", opponentId, mapName],
     queryFn: () => fetchValorantScouting("CLOUD9", opponentId, mapName),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+    enabled,
   });
 }
 
-export function useSimulationQuery(series: DraftSeriesState, patchWindow: string, seed: number) {
+export function useSimulationQuery(series: DraftSeriesState, patchWindow: string, seed: number, enabled = true) {
+  const currentGame = series.games[series.currentGameIndex];
+  const actionKey = currentGame?.actions.map((a) => a.championId).join(",") ?? "";
   return useQuery({
     queryKey: [
       "simulation",
@@ -66,12 +74,14 @@ export function useSimulationQuery(series: DraftSeriesState, patchWindow: string
       series.teamAWins,
       series.teamBWins,
       series.currentGameIndex,
-      series.games[series.currentGameIndex]?.actions.length ?? 0,
+      currentGame?.blueTeamId,
+      actionKey,
       patchWindow,
       seed,
     ],
     queryFn: () => fetchSimulation(series, patchWindow, 400, seed),
     placeholderData: keepPreviousData,
     staleTime: 15_000,
+    enabled,
   });
 }

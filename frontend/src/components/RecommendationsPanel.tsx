@@ -129,8 +129,11 @@ export function RecommendationsPanel({ data, loading, onApply }: Recommendations
                     <div>
                       <span className="text-ink-subtle">Filter: </span>
                       <span className="text-ink">
-                        {item.evidence.side} · G{item.evidence.gameNumber ?? "All"} ·{" "}
-                        {item.evidence.patchWindow}
+                        {item.evidence.side} ·{" "}
+                        {item.evidence.gameNumber !== null && item.evidence.gameNumber !== undefined
+                          ? `G${item.evidence.gameNumber}`
+                          : "All Games"}{" "}
+                        · {item.evidence.patchWindow}
                       </span>
                     </div>
                     <div>

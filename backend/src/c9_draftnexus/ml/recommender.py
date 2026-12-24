@@ -109,7 +109,7 @@ class DraftRecommender:
             assert isinstance(blue_picks, list) and isinstance(red_picks, list)
             b_wr = float(np.mean([self._champ_base_wr.get(c, 0.5) for c in blue_picks])) if blue_picks else 0.5
             r_wr = float(np.mean([self._champ_base_wr.get(c, 0.5) for c in red_picks])) if red_picks else 0.5
-            x_rows.append([1.0, b_wr - r_wr, (game_num - 1) / 4.0, len(blue_picks) - len(red_picks)])
+            x_rows.append([b_wr - r_wr, (game_num - 1) / 4.0])
             y_rows.append(1 if g["winner_team_id"] == g["blue_team_id"] else 0)
 
         x_arr = np.array(x_rows, dtype=np.float64)
@@ -144,7 +144,7 @@ class DraftRecommender:
         wr_diff = b_avg - r_avg
 
         if self._model is not None:
-            feat = np.array([[1.0, wr_diff, (game_number - 1) / 4.0, len(blue_picks) - len(red_picks)]])
+            feat = np.array([[wr_diff, (game_number - 1) / 4.0]])
             raw_blue = float(self._model.predict_proba(feat)[0, 1])
             model_source = "sklearn_logreg_calibrated"
         else:
@@ -168,19 +168,25 @@ class DraftRecommender:
         patch_window: str = "14.22-14.24",
         top_k: int = 6,
     ) -> RecommendResponse:
+        if target_team_id not in (state.team_a_id, state.team_b_id):
+            raise ValueError(
+                f"targetTeamId '{target_team_id}' is not part of series ({state.team_a_id} vs {state.team_b_id})."
+            )
         t0 = time.perf_counter()
         game = get_current_game(state)
         step_info = get_next_step(state)
         opponent_id = state.team_b_id if target_team_id == state.team_a_id else state.team_a_id
         active_side = step_info[0].side if step_info else "BLUE"
+        opp_side = "RED" if active_side == "BLUE" else "BLUE"
         active_action = step_info[0].action if step_info else None
         active_team_id = step_info[1] if step_info else None
+        evidence_side = opp_side if active_action == "BAN" else active_side
         available = get_available_champions(state)
 
         total_games, slice_feats = self._store.get_champion_features(
             team_id=target_team_id,
             opponent_id=opponent_id,
-            side=active_side,
+            side=evidence_side,
             game_number=None,
             patch_window=patch_window,
         )
@@ -219,10 +225,7 @@ class DraftRecommender:
             agg = slice_feats[cid]
             role = _champion_role(cid)
 
-            slice_n = agg.team_picks + agg.opp_picks
             broad_n = agg.global_picks
-            conf = confidence_tier(slice_n)
-
             side_picks = agg.blue_picks if active_side == "BLUE" else agg.red_picks
             side_wins = agg.blue_wins if active_side == "BLUE" else agg.red_wins
 
@@ -231,7 +234,7 @@ class DraftRecommender:
             opp_wr = _shrunk_win_rate(agg.opp_wins, agg.opp_picks, prior_p=base_wr, prior_n=PRIOR_N)
             team_wr = _shrunk_win_rate(agg.team_wins, agg.team_picks, prior_p=base_wr, prior_n=PRIOR_N)
             comfort_hit = min(1.0, (agg.team_comfort_games / 6.0) * 0.65 + agg.team_comfort_win_rate * 0.35)
-            propensity = min(1.0, (agg.opp_picks + agg.opp_bans * 0.55) / max(3.0, denom_games * 0.22))
+            propensity = min(1.0, agg.opp_picks / max(3.0, denom_games * 0.16))
             syn_bonus, cnt_bonus = _tag_delta(cid, ally_picks, enemy_picks)
 
             if active_action == "BAN":
@@ -240,14 +243,15 @@ class DraftRecommender:
                 score = (win_delta * 100.0 * 0.9) + (opp_threat * 24.0) + (cnt_bonus * 35.0)
                 if agg.team_comfort_games >= 4:
                     score -= 2.2
-                rationale = (
-                    f"Denies {opponent_id} priority (propensity {propensity:.0%}, "
-                    f"opp WR {opp_wr:.1%}, global n={broad_n})."
-                )
                 wins_cited = agg.opp_wins
                 picks_cited = agg.opp_picks
                 bans_cited = agg.opp_bans
-                note = f"Opponent threat slice {opponent_id} | {active_side} | All games | {patch_window}"
+                sample_cited = agg.opp_picks
+                rationale = (
+                    f"Denies {opponent_id} {evidence_side} priority (propensity {propensity:.0%}, "
+                    f"opp WR {opp_wr:.1%}, global n={broad_n})."
+                )
+                note = f"Opponent threat slice {opponent_id} | {evidence_side} | All games | {patch_window}"
             else:
                 role_fit = 0.0 if role not in ally_filled_roles else -0.14
                 win_delta = (team_wr * 0.55 + side_wr * 0.45) - 0.5 + syn_bonus + cnt_bonus + (role_fit * 0.15)
@@ -257,15 +261,17 @@ class DraftRecommender:
                     + (propensity * 3.5)
                     + (role_fit * 45.0)
                 )
+                wins_cited = agg.team_wins
+                picks_cited = agg.team_picks
+                bans_cited = agg.team_bans
+                sample_cited = agg.team_picks
                 rationale = (
                     f"{role} fit for {active_team_id}; comfort {comfort_hit:.0%}, "
                     f"side WR {side_wr:.1%}, syn +{syn_bonus:.1%}, cnt +{cnt_bonus:.1%}."
                 )
-                wins_cited = agg.team_wins + side_wins
-                picks_cited = agg.team_picks + side_picks
-                bans_cited = agg.team_bans
-                note = f"Team pick slice {active_team_id} vs {opponent_id} | {active_side} | All games | {patch_window}"
+                note = f"Team pick slice {active_team_id} vs {opponent_id} | {evidence_side} | All games | {patch_window}"
 
+            conf = confidence_tier(sample_cited)
             if not math.isfinite(score) or not math.isfinite(win_delta):
                 score = 0.0
                 win_delta = 0.0
@@ -282,17 +288,17 @@ class DraftRecommender:
                     propensity=round(propensity, 3),
                     synergyBonus=syn_bonus,
                     counterBonus=cnt_bonus,
-                    sampleSize=max(0, slice_n),
+                    sampleSize=max(0, sample_cited),
                     confidenceTier=conf,
                     rationale=rationale,
                     evidence=EvidenceRecord(
                         source="GRID-schema DuckDB",
                         teamId=active_team_id or target_team_id,
                         opponentId=opponent_id,
-                        side=active_side,
+                        side=evidence_side,
                         gameNumber=None,
                         patchWindow=patch_window,
-                        sampleSize=max(0, slice_n),
+                        sampleSize=max(0, sample_cited),
                         wins=max(0, wins_cited),
                         picks=max(0, picks_cited),
                         bans=max(0, bans_cited),

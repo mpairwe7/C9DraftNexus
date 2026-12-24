@@ -5,6 +5,9 @@ import { DEMO_SNAPSHOT } from "../api/demoSnapshot.ts";
 const CHAMP_NAMES = new Map(
   DEMO_SNAPSHOT.championCatalog.map((c) => [c.championId, c.displayName]),
 );
+const TEAM_SHORT = new Map(
+  DEMO_SNAPSHOT.teams.map((t) => [t.teamId, t.shortCode]),
+);
 
 interface FearlessVaultProps {
   series: DraftSeriesState;
@@ -63,7 +66,7 @@ export function FearlessVault({ series }: FearlessVaultProps) {
                         {CHAMP_NAMES.get(entry.championId) ?? entry.championId}
                       </span>
                       <span className="text-[10px] text-ink-muted">
-                        {entry.pickedByTeamId === "CLOUD9" ? "C9" : entry.pickedByTeamId}
+                        {TEAM_SHORT.get(entry.pickedByTeamId) ?? entry.pickedByTeamId}
                       </span>
                     </span>
                   ))}

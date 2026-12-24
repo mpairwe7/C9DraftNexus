@@ -24,6 +24,21 @@ export interface ApiEnvelope<T> {
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 const REQUEST_TIMEOUT_MS = 1800;
 
+class HttpClientError extends Error {
+  status: number;
+  constructor(status: number) {
+    super(`HTTP ${status}`);
+    this.status = status;
+  }
+}
+
+function shouldFallbackToSnapshot(err: unknown): boolean {
+  if (err instanceof HttpClientError) {
+    return err.status >= 500;
+  }
+  return true;
+}
+
 async function fetchJsonWithTimeout<T>(url: string, init?: RequestInit): Promise<{ data: T; latencyMs: number }> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -38,7 +53,7 @@ async function fetchJsonWithTimeout<T>(url: string, init?: RequestInit): Promise
       },
     });
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+      throw new HttpClientError(response.status);
     }
     const data = (await response.json()) as T;
     const headerMs = Number.parseFloat(response.headers.get("X-Process-Time-Ms") ?? "");
@@ -61,7 +76,8 @@ export async function fetchRecommendations(
       body: JSON.stringify({ state, targetTeamId, patchWindow, topK }),
     });
     return { data: res.data, source: "live", latencyMs: res.latencyMs };
-  } catch {
+  } catch (err) {
+    if (!shouldFallbackToSnapshot(err)) throw err;
     const data = computeSnapshotRecommendations(state, targetTeamId, patchWindow, topK);
     return { data, source: "snapshot", latencyMs: data.computeMs };
   }
@@ -86,7 +102,8 @@ export async function fetchLolScouting(
   try {
     const res = await fetchJsonWithTimeout<LolScoutingResponse>(`/api/scouting/lol?${params.toString()}`);
     return { data: res.data, source: "live", latencyMs: res.latencyMs };
-  } catch {
+  } catch (err) {
+    if (!shouldFallbackToSnapshot(err)) throw err;
     const data = getSnapshotLolScouting(teamId, opponentId, side, gameNumber, patchWindow);
     return { data, source: "snapshot", latencyMs: 1 };
   }
@@ -105,7 +122,8 @@ export async function fetchValorantScouting(
   try {
     const res = await fetchJsonWithTimeout<ValorantScoutingResponse>(`/api/scouting/valorant?${params.toString()}`);
     return { data: res.data, source: "live", latencyMs: res.latencyMs };
-  } catch {
+  } catch (err) {
+    if (!shouldFallbackToSnapshot(err)) throw err;
     const data = getSnapshotValorantScouting(teamId, opponentId, mapName);
     return { data, source: "snapshot", latencyMs: 1 };
   }
@@ -123,7 +141,8 @@ export async function fetchSimulation(
       body: JSON.stringify({ state, patchWindow, iterations, seed }),
     });
     return { data: res.data, source: "live", latencyMs: res.latencyMs };
-  } catch {
+  } catch (err) {
+    if (!shouldFallbackToSnapshot(err)) throw err;
     const data = computeSnapshotSimulation(state, iterations, seed);
     return { data, source: "snapshot", latencyMs: data.computeMs };
   }
@@ -135,15 +154,17 @@ export async function exportCoachBrief(
   patchWindow: string,
   title: "LOL" | "VALORANT",
   valorantMap: string,
+  valorantOpponentId: string,
 ): Promise<ApiEnvelope<ExportBriefResponse>> {
   try {
     const res = await fetchJsonWithTimeout<ExportBriefResponse>("/api/export/brief", {
       method: "POST",
-      body: JSON.stringify({ state, targetTeamId, patchWindow, title, valorantMap }),
+      body: JSON.stringify({ state, targetTeamId, patchWindow, title, valorantMap, valorantOpponentId }),
     });
     return { data: res.data, source: "live", latencyMs: res.latencyMs };
-  } catch {
-    const data = buildSnapshotBrief(state, targetTeamId, patchWindow);
+  } catch (err) {
+    if (!shouldFallbackToSnapshot(err)) throw err;
+    const data = buildSnapshotBrief(state, targetTeamId, patchWindow, title, valorantMap, valorantOpponentId);
     return { data, source: "snapshot", latencyMs: 1 };
   }
 }

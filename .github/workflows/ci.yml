@@ -14,12 +14,16 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12
 
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
 
       - uses: astral-sh/setup-uv@v5
         with:
@@ -43,6 +47,9 @@ jobs:
 
       - name: Cross-language Fearless parity
         run: python3 scripts/check_parity.py
+
+      - name: Blast-radius invariant proofs
+        run: uv run --directory backend python ../scripts/prove_blast_radius.py
 
       - name: Frontend typecheck, tests, and build
         run: |

@@ -124,7 +124,7 @@ def _export_aggregates(con: duckdb.DuckDBPyConnection, parquet_dir: Path) -> Non
         "lol_games": "SELECT * FROM raw_lol_games ORDER BY series_id, game_number",
         "lol_champ_events": "SELECT * FROM raw_lol_champ_events ORDER BY series_id, game_number, team_id, action, champion_id",
         "lol_player_games": "SELECT * FROM raw_lol_player_games ORDER BY series_id, game_number, team_id, role",
-        "val_maps": "SELECT * FROM raw_val_maps ORDER BY series_id, map_name, team_id",
+        "val_maps": "SELECT * FROM raw_val_maps ORDER BY series_id, map_name, game_number, team_id",
     }
     for name, query in exports.items():
         target = parquet_dir / f"{name}.parquet"
@@ -171,11 +171,37 @@ def ingest_jsonl_zst(paths: list[Path], db_path: Path, parquet_dir: Path) -> Ing
                             blue = str(record["blueTeamId"])
                             red = str(record["redTeamId"])
                             winner = str(record["winnerTeamId"])
-                            blue_bans = [str(c) for c in record["blueBans"]]
-                            red_bans = [str(c) for c in record["redBans"]]
-                            blue_picks = [str(c) for c in record["bluePicks"]]
-                            red_picks = [str(c) for c in record["redPicks"]]
-                            players = record["players"]
+                            raw_bb, raw_rb = record["blueBans"], record["redBans"]
+                            raw_bp, raw_rp = record["bluePicks"], record["redPicks"]
+                            raw_players = record["players"]
+                            if not all(isinstance(v, list) for v in (raw_bb, raw_rb, raw_bp, raw_rp, raw_players)):
+                                raise TypeError("Expected list fields for draft bans/picks/players")
+                            blue_bans = [str(c) for c in raw_bb]
+                            red_bans = [str(c) for c in raw_rb]
+                            blue_picks = [str(c) for c in raw_bp]
+                            red_picks = [str(c) for c in raw_rp]
+                            parsed_players = []
+                            for p in raw_players:
+                                if not isinstance(p, dict):
+                                    raise TypeError("Player entry must be a dict")
+                                t_id = str(p["teamId"])
+                                side = "BLUE" if t_id == blue else "RED"
+                                opp = red if t_id == blue else blue
+                                parsed_players.append(
+                                    (
+                                        series_id,
+                                        game_num,
+                                        patch,
+                                        t_id,
+                                        opp,
+                                        side,
+                                        str(p["playerName"]),
+                                        str(p["role"]),
+                                        str(p["championId"]),
+                                        int(p["win"]),
+                                        float(p["kda"]),
+                                    )
+                                )
                         except (KeyError, TypeError, ValueError):
                             stats.malformed_lines += 1
                             continue
@@ -207,25 +233,7 @@ def ingest_jsonl_zst(paths: list[Path], db_path: Path, parquet_dir: Path) -> Ing
                             lol_event_rows.append((series_id, game_num, patch, blue, red, "BLUE", "PICK", champ, blue_won))
                         for champ in red_picks:
                             lol_event_rows.append((series_id, game_num, patch, red, blue, "RED", "PICK", champ, red_won))
-                        for p in players:
-                            t_id = str(p["teamId"])
-                            side = "BLUE" if t_id == blue else "RED"
-                            opp = red if t_id == blue else blue
-                            lol_player_rows.append(
-                                (
-                                    series_id,
-                                    game_num,
-                                    patch,
-                                    t_id,
-                                    opp,
-                                    side,
-                                    str(p["playerName"]),
-                                    str(p["role"]),
-                                    str(p["championId"]),
-                                    int(p["win"]),
-                                    float(p["kda"]),
-                                )
-                            )
+                        lol_player_rows.extend(parsed_players)
                         stats.lol_games_ingested += 1
 
                     elif rec_type == "valorant_map_summary":

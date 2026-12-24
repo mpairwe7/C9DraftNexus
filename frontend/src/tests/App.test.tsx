@@ -58,5 +58,11 @@ describe("C9 DraftNexus UI", () => {
       expect(screen.getByLabelText("Operator tendencies")).toBeInTheDocument();
       expect(screen.getByLabelText("Utility efficiency")).toBeInTheDocument();
     });
+
+    fireEvent.change(screen.getByLabelText("VALORANT opponent"), { target: { value: "G2" } });
+    fireEvent.click(screen.getByRole("button", { name: /Export Brief/i }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Exported coach brief")).toHaveTextContent("VALORANT Scouting Snapshot (G2 on Ascent");
+    });
   });
 });

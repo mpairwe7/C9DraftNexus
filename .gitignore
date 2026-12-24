@@ -16,10 +16,8 @@ __pycache__/
 *.egg-info/
 
 # Licensed / raw GRID data (never commit)
-backend/data/raw/*.jsonl.zst
-backend/data/raw/*.jsonl
-backend/data/raw/*.zst
-backend/data/raw/*.json
+backend/data/raw/**
+!backend/data/raw/
 !backend/data/raw/.gitkeep
 
 # Database WAL & local temp DB artifacts

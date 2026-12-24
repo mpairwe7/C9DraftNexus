@@ -14,7 +14,7 @@ dependencies = [
     "zstandard>=0.23.0",
     "pydantic>=2.10.0",
     "pydantic-settings>=2.6.0",
-    "scikit-learn>=1.6.0",
+    "scikit-learn>=1.10.0",
     "numpy>=2.1.0",
     "httpx>=0.28.0",
 ]

@@ -59,6 +59,18 @@ def build_valorant_scouting(
         [opponent_id],
     ).fetchall()
 
+    all_comp_rows = con.execute(
+        """
+        SELECT map_name, comp_json
+        FROM val_maps
+        WHERE team_id = ?
+        """,
+        [opponent_id],
+    ).fetchall()
+    comps_by_map: dict[str, list[str]] = {}
+    for m_raw, c_raw in all_comp_rows:
+        comps_by_map.setdefault(str(m_raw), []).append(str(c_raw))
+
     map_stats: list[ValorantMapStatRow] = []
     for row in map_rows:
         m_name = str(row[0])
@@ -66,11 +78,7 @@ def build_valorant_scouting(
         wins = int(row[2])
         atk_w, atk_r = int(row[3]), max(1, int(row[4]))
         def_w, def_r = int(row[5]), max(1, int(row[6]))
-        comp_rows = con.execute(
-            "SELECT comp_json FROM val_maps WHERE team_id = ? AND map_name = ?",
-            [opponent_id, m_name],
-        ).fetchall()
-        top_comp_json = Counter(str(r[0]) for r in comp_rows).most_common(1)
+        top_comp_json = Counter(comps_by_map.get(m_name, [])).most_common(1)
         top_comp = json.loads(top_comp_json[0][0]) if top_comp_json else []
         map_stats.append(
             ValorantMapStatRow(

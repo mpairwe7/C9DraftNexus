@@ -270,6 +270,7 @@ class ExportBriefRequest(BaseModel):
     targetTeamId: str
     patchWindow: str = "14.22-14.24"
     title: Literal["LOL", "VALORANT"] = "LOL"
+    valorantOpponentId: str | None = None
     valorantMap: str | None = None
 
 

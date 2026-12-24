@@ -192,8 +192,9 @@ export function DraftBoard({
                 Game {game.gameNumber} draft complete
               </div>
               <p className="text-xs text-ink-muted">
-                Record the winner to lock all 10 picked champions and swap into Game{" "}
-                {game.gameNumber + 1}.
+                {game.gameNumber >= 5
+                  ? "Record the winner to finish this Bo5 series."
+                  : "Record the winner to lock all 10 picked champions and advance the series (or close it out on 3 wins)."}
               </p>
               <div className="flex w-full flex-col gap-2">
                 <button

@@ -81,14 +81,21 @@ class GridGraphQLClient:
                 response = await client.post(url, json={"query": query, "variables": variables}, headers=headers)
                 response.raise_for_status()
                 body = response.json()
-                if "errors" in body:
+                errors = body.get("errors") if isinstance(body, dict) else None
+                if isinstance(errors, list) and errors:
+                    first = errors[0]
+                    msg = first.get("message", "unknown") if isinstance(first, dict) else str(first)
                     return GridFetchResult(
                         ok=False,
                         mode="demo_aggregates",
-                        reason=f"GRID GraphQL returned errors: {body['errors'][0].get('message', 'unknown')}",
+                        reason=f"GRID GraphQL returned errors: {msg}",
                     )
-                return GridFetchResult(ok=True, mode="grid_live", data=body.get("data"))
-        except httpx.HTTPError as exc:
+                return GridFetchResult(
+                    ok=True,
+                    mode="grid_live",
+                    data=body.get("data") if isinstance(body, dict) else None,
+                )
+        except (httpx.HTTPError, ValueError) as exc:
             return GridFetchResult(
                 ok=False,
                 mode="demo_aggregates",

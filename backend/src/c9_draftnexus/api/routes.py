@@ -158,7 +158,10 @@ def draft_recommend(request: Request, body: RecommendRequest) -> RecommendRespon
     violations = assert_series_invariants(engine_state)
     if violations:
         raise HTTPException(status_code=400, detail={"message": "Invalid Fearless draft state", "violations": violations})
-    return recommender.recommend(engine_state, body.targetTeamId, body.patchWindow, body.topK)
+    try:
+        return recommender.recommend(engine_state, body.targetTeamId, body.patchWindow, body.topK)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
 
 
 @router.post("/draft/simulate", response_model=SimulateResponse)
@@ -217,7 +220,11 @@ def export_brief(request: Request, body: ExportBriefRequest) -> ExportBriefRespo
 
     if body.title == "VALORANT":
         v_map = body.valorantMap or "Ascent"
-        v_opp = opponent_id if opponent_id in ("SEN", "G2", "NRG") else "SEN"
+        v_opp = (
+            body.valorantOpponentId
+            if body.valorantOpponentId in ("SEN", "G2", "NRG")
+            else (opponent_id if opponent_id in ("SEN", "G2", "NRG") else "SEN")
+        )
         v_scout = store.get_valorant_scouting(body.targetTeamId, v_opp, map_name=v_map)
         lines.extend(["", f"## VALORANT Scouting Snapshot ({v_opp} on {v_map}, n={v_scout.totalMaps} maps / {v_scout.totalRounds} rounds)"])
         if v_scout.operatorTendencies:

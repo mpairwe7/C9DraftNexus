@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -20,6 +22,7 @@ from c9_draftnexus.models import (
 )
 
 SideFilter = Literal["BLUE", "RED", "ALL"]
+MAX_FEATURE_CACHE_ENTRIES = 128
 
 
 def confidence_tier(sample_size: int) -> ConfidenceTier:
@@ -72,9 +75,14 @@ def _parse_role(raw: object) -> Role:
 class AnalyticsStore:
     def __init__(self, aggregates_dir: Path) -> None:
         self.aggregates_dir = aggregates_dir
+        self._lock = threading.Lock()
         self._con = duckdb.connect(":memory:")
         self._load_parquet_tables()
-        self._feature_cache: dict[tuple[str, str, SideFilter, int | None, str], tuple[int, dict[str, ChampionAgg]]] = {}
+        self._valid_teams = {str(t["teamId"]) for t in TEAMS}
+        self._feature_cache: OrderedDict[
+            tuple[str, str, SideFilter, int | None, str],
+            tuple[int, dict[str, ChampionAgg]],
+        ] = OrderedDict()
 
     def _load_parquet_tables(self) -> None:
         for table in ("lol_games", "lol_champ_events", "lol_player_games", "val_maps"):
@@ -86,7 +94,12 @@ class AnalyticsStore:
             self._con.execute(f"CREATE TABLE {table} AS SELECT * FROM read_parquet('{path.as_posix()}')")
 
     def close(self) -> None:
-        self._con.close()
+        with self._lock:
+            self._con.close()
+
+    def clear_cache(self) -> None:
+        with self._lock:
+            self._feature_cache.clear()
 
     @property
     def connection(self) -> duckdb.DuckDBPyConnection:
@@ -102,14 +115,15 @@ class AnalyticsStore:
         return [str(c["championId"]) for c in LOL_CHAMPIONS]
 
     def get_training_games(self) -> list[dict[str, object]]:
-        rows = self._con.execute(
-            """
-            SELECT series_id, game_number, patch, blue_team_id, red_team_id,
-                   blue_picks_json, red_picks_json, winner_team_id
-            FROM lol_games
-            ORDER BY series_id, game_number
-            """
-        ).fetchall()
+        with self._lock:
+            rows = self._con.execute(
+                """
+                SELECT series_id, game_number, patch, blue_team_id, red_team_id,
+                       blue_picks_json, red_picks_json, winner_team_id
+                FROM lol_games
+                ORDER BY series_id, game_number
+                """
+            ).fetchall()
         return [
             {
                 "series_id": str(r[0]),
@@ -133,65 +147,78 @@ class AnalyticsStore:
         patch_window: str,
     ) -> tuple[int, dict[str, ChampionAgg]]:
         key = (team_id, opponent_id, side, game_number, patch_window)
-        if key in self._feature_cache:
-            return self._feature_cache[key]
+        with self._lock:
+            cached = self._feature_cache.get(key)
+            if cached is not None:
+                self._feature_cache.move_to_end(key)
+                return cached
 
-        patches = expand_patch_window(patch_window)
-        patch_placeholders = ",".join("?" for _ in patches)
-        game_clause = "AND game_number = ?" if game_number is not None else ""
-        params_global: list[object] = [*patches]
-        if game_number is not None:
-            params_global.append(game_number)
+            patches = expand_patch_window(patch_window)
+            patch_placeholders = ",".join("?" for _ in patches)
+            game_clause = "AND game_number = ?" if game_number is not None else ""
+            params_global: list[object] = [*patches]
+            if game_number is not None:
+                params_global.append(game_number)
 
-        total_games_row = self._con.execute(
-            f"SELECT COUNT(*) FROM lol_games WHERE patch IN ({patch_placeholders}) {game_clause}",
-            params_global,
-        ).fetchone()
-        total_games = int(total_games_row[0]) if total_games_row else 0
+            total_games_row = self._con.execute(
+                f"SELECT COUNT(*) FROM lol_games WHERE patch IN ({patch_placeholders}) {game_clause}",
+                params_global,
+            ).fetchone()
+            total_games = int(total_games_row[0]) if total_games_row else 0
 
-        global_rows = self._con.execute(
-            f"""
-            SELECT
-                champion_id,
-                SUM(CASE WHEN action = 'PICK' THEN 1 ELSE 0 END) AS picks,
-                SUM(CASE WHEN action = 'PICK' THEN win ELSE 0 END) AS wins,
-                SUM(CASE WHEN action = 'BAN' THEN 1 ELSE 0 END) AS bans,
-                SUM(CASE WHEN action = 'PICK' AND side = 'BLUE' THEN 1 ELSE 0 END) AS b_picks,
-                SUM(CASE WHEN action = 'PICK' AND side = 'BLUE' THEN win ELSE 0 END) AS b_wins,
-                SUM(CASE WHEN action = 'PICK' AND side = 'RED' THEN 1 ELSE 0 END) AS r_picks,
-                SUM(CASE WHEN action = 'PICK' AND side = 'RED' THEN win ELSE 0 END) AS r_wins
-            FROM lol_champ_events
-            WHERE patch IN ({patch_placeholders}) {game_clause}
-            GROUP BY champion_id
-            """,
-            params_global,
-        ).fetchall()
-        global_map = {str(r[0]): r for r in global_rows}
+            global_rows = self._con.execute(
+                f"""
+                SELECT
+                    champion_id,
+                    SUM(CASE WHEN action = 'PICK' THEN 1 ELSE 0 END) AS picks,
+                    SUM(CASE WHEN action = 'PICK' THEN win ELSE 0 END) AS wins,
+                    SUM(CASE WHEN action = 'BAN' THEN 1 ELSE 0 END) AS bans,
+                    SUM(CASE WHEN action = 'PICK' AND side = 'BLUE' THEN 1 ELSE 0 END) AS b_picks,
+                    SUM(CASE WHEN action = 'PICK' AND side = 'BLUE' THEN win ELSE 0 END) AS b_wins,
+                    SUM(CASE WHEN action = 'PICK' AND side = 'RED' THEN 1 ELSE 0 END) AS r_picks,
+                    SUM(CASE WHEN action = 'PICK' AND side = 'RED' THEN win ELSE 0 END) AS r_wins
+                FROM lol_champ_events
+                WHERE patch IN ({patch_placeholders}) {game_clause}
+                GROUP BY champion_id
+                """,
+                params_global,
+            ).fetchall()
+            global_map = {str(r[0]): r for r in global_rows}
 
-        side_clause = "AND side = ?" if side in ("BLUE", "RED") else ""
-        team_params: list[object] = [*patches, team_id, opponent_id]
-        if side in ("BLUE", "RED"):
-            team_params.append(side)
-        if game_number is not None:
-            team_params.append(game_number)
+            side_clause = "AND side = ?" if side in ("BLUE", "RED") else ""
+            team_params: list[object] = [*patches, team_id, opponent_id]
+            if side in ("BLUE", "RED"):
+                team_params.append(side)
+            if game_number is not None:
+                team_params.append(game_number)
 
-        team_rows = self._con.execute(
-            f"""
-            SELECT
-                team_id,
-                champion_id,
-                SUM(CASE WHEN action = 'PICK' THEN 1 ELSE 0 END) AS picks,
-                SUM(CASE WHEN action = 'PICK' THEN win ELSE 0 END) AS wins,
-                SUM(CASE WHEN action = 'BAN' THEN 1 ELSE 0 END) AS bans
-            FROM lol_champ_events
-            WHERE patch IN ({patch_placeholders})
-              AND team_id IN (?, ?)
-              {side_clause}
-              {game_clause}
-            GROUP BY team_id, champion_id
-            """,
-            team_params,
-        ).fetchall()
+            team_rows = self._con.execute(
+                f"""
+                SELECT
+                    team_id,
+                    champion_id,
+                    SUM(CASE WHEN action = 'PICK' THEN 1 ELSE 0 END) AS picks,
+                    SUM(CASE WHEN action = 'PICK' THEN win ELSE 0 END) AS wins,
+                    SUM(CASE WHEN action = 'BAN' THEN 1 ELSE 0 END) AS bans
+                FROM lol_champ_events
+                WHERE patch IN ({patch_placeholders})
+                  AND team_id IN (?, ?)
+                  {side_clause}
+                  {game_clause}
+                GROUP BY team_id, champion_id
+                """,
+                team_params,
+            ).fetchall()
+
+            comfort_rows = self._con.execute(
+                f"""
+                SELECT champion_id, COUNT(*) AS games, AVG(win) AS wr
+                FROM lol_player_games
+                WHERE patch IN ({patch_placeholders}) AND team_id = ?
+                GROUP BY champion_id
+                """,
+                [*patches, team_id],
+            ).fetchall()
 
         team_map: dict[str, tuple[int, int, int]] = {}
         opp_map: dict[str, tuple[int, int, int]] = {}
@@ -203,15 +230,6 @@ class AnalyticsStore:
             elif t_id == opponent_id:
                 opp_map[c_id] = vals
 
-        comfort_rows = self._con.execute(
-            f"""
-            SELECT champion_id, COUNT(*) AS games, AVG(win) AS wr
-            FROM lol_player_games
-            WHERE patch IN ({patch_placeholders}) AND team_id = ?
-            GROUP BY champion_id
-            """,
-            [*patches, team_id],
-        ).fetchall()
         comfort_map = {str(r[0]): (int(r[1]), float(r[2])) for r in comfort_rows}
 
         result: dict[str, ChampionAgg] = {}
@@ -241,7 +259,12 @@ class AnalyticsStore:
                 team_comfort_win_rate=cm[1],
             )
 
-        self._feature_cache[key] = (total_games, result)
+        if team_id in self._valid_teams and opponent_id in self._valid_teams:
+            with self._lock:
+                self._feature_cache[key] = (total_games, result)
+                self._feature_cache.move_to_end(key)
+                while len(self._feature_cache) > MAX_FEATURE_CACHE_ENTRIES:
+                    self._feature_cache.popitem(last=False)
         return total_games, result
 
     def get_lol_scouting(
@@ -263,44 +286,66 @@ class AnalyticsStore:
         if game_number is not None:
             params.append(game_number)
 
-        slice_games_row = self._con.execute(
-            f"""
-            SELECT COUNT(DISTINCT series_id || '-' || CAST(game_number AS VARCHAR)),
-                   AVG(win)
-            FROM lol_champ_events
-            WHERE patch IN ({patch_placeholders})
-              AND team_id = ?
-              AND action = 'PICK'
-              {side_clause}
-              {game_clause}
-            """,
-            params,
-        ).fetchone()
+        with self._lock:
+            slice_games_row = self._con.execute(
+                f"""
+                SELECT COUNT(DISTINCT series_id || '-' || CAST(game_number AS VARCHAR)),
+                       AVG(win)
+                FROM lol_champ_events
+                WHERE patch IN ({patch_placeholders})
+                  AND team_id = ?
+                  AND action = 'PICK'
+                  {side_clause}
+                  {game_clause}
+                """,
+                params,
+            ).fetchone()
+            champ_rows = self._con.execute(
+                f"""
+                SELECT
+                    champion_id,
+                    SUM(CASE WHEN action = 'PICK' THEN 1 ELSE 0 END) AS picks,
+                    SUM(CASE WHEN action = 'BAN' THEN 1 ELSE 0 END) AS bans,
+                    SUM(CASE WHEN action = 'PICK' THEN win ELSE 0 END) AS wins,
+                    SUM(CASE WHEN action = 'PICK' AND side = 'BLUE' THEN 1 ELSE 0 END) AS bp,
+                    SUM(CASE WHEN action = 'PICK' AND side = 'BLUE' THEN win ELSE 0 END) AS bw,
+                    SUM(CASE WHEN action = 'PICK' AND side = 'RED' THEN 1 ELSE 0 END) AS rp,
+                    SUM(CASE WHEN action = 'PICK' AND side = 'RED' THEN win ELSE 0 END) AS rw
+                FROM lol_champ_events
+                WHERE patch IN ({patch_placeholders})
+                  AND team_id = ?
+                  {side_clause}
+                  {game_clause}
+                GROUP BY champion_id
+                ORDER BY (picks + bans) DESC, picks DESC
+                """,
+                params,
+            ).fetchall()
+            comfort_rows = self._con.execute(
+                f"""
+                SELECT player_name, role, champion_id, COUNT(*) AS games, SUM(win) AS wins, AVG(kda) AS kda
+                FROM lol_player_games
+                WHERE patch IN ({patch_placeholders}) AND team_id = ? {side_clause} {game_clause}
+                GROUP BY player_name, role, champion_id
+                HAVING COUNT(*) >= 1
+                ORDER BY games DESC, wins DESC
+                LIMIT 25
+                """,
+                params,
+            ).fetchall()
+            recent_rows = self._con.execute(
+                """
+                SELECT series_id, game_number, patch, blue_team_id, red_team_id, winner_team_id, match_date
+                FROM lol_games
+                WHERE (blue_team_id = ? AND red_team_id = ?) OR (blue_team_id = ? AND red_team_id = ?)
+                ORDER BY match_date DESC, series_id DESC, game_number DESC
+                LIMIT 10
+                """,
+                [team_id, opponent_id, opponent_id, team_id],
+            ).fetchall()
+
         opp_games = int(slice_games_row[0]) if slice_games_row and slice_games_row[0] else 0
         opp_wr = float(slice_games_row[1]) if slice_games_row and slice_games_row[1] is not None else 0.5
-
-        champ_rows = self._con.execute(
-            f"""
-            SELECT
-                champion_id,
-                SUM(CASE WHEN action = 'PICK' THEN 1 ELSE 0 END) AS picks,
-                SUM(CASE WHEN action = 'BAN' THEN 1 ELSE 0 END) AS bans,
-                SUM(CASE WHEN action = 'PICK' THEN win ELSE 0 END) AS wins,
-                SUM(CASE WHEN action = 'PICK' AND side = 'BLUE' THEN 1 ELSE 0 END) AS bp,
-                SUM(CASE WHEN action = 'PICK' AND side = 'BLUE' THEN win ELSE 0 END) AS bw,
-                SUM(CASE WHEN action = 'PICK' AND side = 'RED' THEN 1 ELSE 0 END) AS rp,
-                SUM(CASE WHEN action = 'PICK' AND side = 'RED' THEN win ELSE 0 END) AS rw
-            FROM lol_champ_events
-            WHERE patch IN ({patch_placeholders})
-              AND team_id = ?
-              {side_clause}
-              {game_clause}
-            GROUP BY champion_id
-            ORDER BY (picks + bans) DESC, picks DESC
-            """,
-            params,
-        ).fetchall()
-
         denom = max(1, opp_games)
         champions: list[LolChampionStatRow] = []
         for r in champ_rows:
@@ -329,18 +374,6 @@ class AnalyticsStore:
                 )
             )
 
-        comfort_rows = self._con.execute(
-            f"""
-            SELECT player_name, role, champion_id, COUNT(*) AS games, SUM(win) AS wins, AVG(kda) AS kda
-            FROM lol_player_games
-            WHERE patch IN ({patch_placeholders}) AND team_id = ? {side_clause} {game_clause}
-            GROUP BY player_name, role, champion_id
-            HAVING COUNT(*) >= 1
-            ORDER BY games DESC, wins DESC
-            LIMIT 25
-            """,
-            params,
-        ).fetchall()
         player_comfort: list[LolPlayerComfortRow] = []
         for r in comfort_rows:
             cid = str(r[2])
@@ -365,16 +398,6 @@ class AnalyticsStore:
                 )
             )
 
-        recent_rows = self._con.execute(
-            """
-            SELECT series_id, game_number, patch, blue_team_id, red_team_id, winner_team_id, match_date
-            FROM lol_games
-            WHERE (blue_team_id = ? AND red_team_id = ?) OR (blue_team_id = ? AND red_team_id = ?)
-            ORDER BY match_date DESC, series_id DESC, game_number DESC
-            LIMIT 10
-            """,
-            [team_id, opponent_id, opponent_id, team_id],
-        ).fetchall()
         recent_series: list[dict[str, str | int | float]] = [
             {
                 "seriesId": str(r[0]),
@@ -409,4 +432,5 @@ class AnalyticsStore:
         opponent_id: str,
         map_name: str = "Ascent",
     ) -> ValorantScoutingResponse:
-        return build_valorant_scouting(self._con, team_id, opponent_id, map_name)
+        with self._lock:
+            return build_valorant_scouting(self._con, team_id, opponent_id, map_name)

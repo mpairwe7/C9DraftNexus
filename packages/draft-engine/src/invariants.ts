@@ -17,7 +17,12 @@ export function assertSeriesInvariants(state: DraftSeriesState): readonly string
   let countedBWins = 0;
   let completedGameCount = 0;
 
-  for (const game of state.games) {
+  for (let gIdx = 0; gIdx < state.games.length; gIdx += 1) {
+    const game = state.games[gIdx];
+    if (!game) continue;
+    if (game.gameNumber !== gIdx + 1) {
+      violations.push(`Game index ${gIdx} has non-sequential gameNumber ${game.gameNumber}.`);
+    }
     if (game.blueTeamId === game.redTeamId) {
       violations.push(`Game ${game.gameNumber} assigns same team to both sides.`);
     }
@@ -60,6 +65,27 @@ export function assertSeriesInvariants(state: DraftSeriesState): readonly string
       }
     }
 
+    const expectedBlueBans = game.actions
+      .filter((a) => a.side === "BLUE" && a.action === "BAN")
+      .map((a) => a.championId);
+    const expectedRedBans = game.actions
+      .filter((a) => a.side === "RED" && a.action === "BAN")
+      .map((a) => a.championId);
+    const expectedBluePicks = game.actions
+      .filter((a) => a.side === "BLUE" && a.action === "PICK")
+      .map((a) => a.championId);
+    const expectedRedPicks = game.actions
+      .filter((a) => a.side === "RED" && a.action === "PICK")
+      .map((a) => a.championId);
+    const listsMatch =
+      JSON.stringify(game.blueBans) === JSON.stringify(expectedBlueBans) &&
+      JSON.stringify(game.redBans) === JSON.stringify(expectedRedBans) &&
+      JSON.stringify(game.bluePicks) === JSON.stringify(expectedBluePicks) &&
+      JSON.stringify(game.redPicks) === JSON.stringify(expectedRedPicks);
+    if (!listsMatch) {
+      violations.push(`Game ${game.gameNumber} pick/ban summary arrays diverge from actions.`);
+    }
+
     if (game.completed) {
       completedGameCount += 1;
       if (game.actions.length !== DRAFT_SCHEDULE.length) {
@@ -75,6 +101,8 @@ export function assertSeriesInvariants(state: DraftSeriesState): readonly string
       for (const champ of gamePicked) {
         priorPicked.add(champ);
       }
+    } else if (game.winnerTeamId !== null) {
+      violations.push(`Incomplete Game ${game.gameNumber} must have winnerTeamId=null.`);
     }
   }
 
@@ -90,6 +118,19 @@ export function assertSeriesInvariants(state: DraftSeriesState): readonly string
       `Expected ${expectedLockouts} Fearless lockouts for ${completedGameCount} completed games, got ${state.fearlessLockouts.length}.`,
     );
   }
+  const expectedLockoutsMeta = new Map<string, { gameNumber: number; pickedByTeamId: string; side: string }>();
+  for (const game of state.games) {
+    if (!game.completed) continue;
+    for (const action of game.actions) {
+      if (action.action === "PICK") {
+        expectedLockoutsMeta.set(action.championId, {
+          gameNumber: game.gameNumber,
+          pickedByTeamId: action.teamId,
+          side: action.side,
+        });
+      }
+    }
+  }
   const lockedSet = new Set(state.fearlessLockouts.map((entry) => entry.championId));
   if (lockedSet.size !== state.fearlessLockouts.length) {
     violations.push("Duplicate champion found inside fearlessLockouts.");
@@ -97,9 +138,15 @@ export function assertSeriesInvariants(state: DraftSeriesState): readonly string
   if (lockedSet.size !== priorPicked.size) {
     violations.push("fearlessLockouts count does not match completed game picks.");
   } else {
-    for (const champ of priorPicked) {
-      if (!lockedSet.has(champ)) {
-        violations.push(`Picked champion '${champ}' missing from fearlessLockouts.`);
+    for (const entry of state.fearlessLockouts) {
+      const meta = expectedLockoutsMeta.get(entry.championId);
+      if (
+        !meta ||
+        meta.gameNumber !== entry.gameNumber ||
+        meta.pickedByTeamId !== entry.pickedByTeamId ||
+        meta.side !== entry.side
+      ) {
+        violations.push(`Fearless lockout metadata mismatch for '${entry.championId}'.`);
       }
     }
   }

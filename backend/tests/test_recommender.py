@@ -102,3 +102,32 @@ def test_simulation_is_deterministic_and_normalized(
     assert abs(sum(s1.scoreDistribution.values()) - 1.0) < 1e-2
     assert 3.0 <= s1.expectedGames <= 5.0
     assert len(s1.roleStress) == 5
+
+
+def test_evidence_side_and_counts_match_and_target_team_validated(
+    services: tuple[AnalyticsStore, DraftRecommender],
+) -> None:
+    store, rec = services
+    created = create_series("rec-ev", "CLOUD9", "TL", store.get_champion_pool(), blue_team_id="CLOUD9")
+    assert created.ok and created.value is not None
+    state = created.value
+
+    ban_resp = rec.recommend(state, target_team_id="CLOUD9", patch_window="14.22-14.24", top_k=6)
+    assert ban_resp.nextSide == "BLUE" and ban_resp.nextAction == "BAN"
+    for item in ban_resp.recommendations:
+        assert item.evidence.side == "RED"
+        assert item.sampleSize == item.evidence.sampleSize == item.evidence.picks
+        assert item.evidence.gameNumber is None
+
+    for i in range(6):
+        nxt = apply_draft_action(state, store.get_champion_pool()[i])
+        assert nxt.ok and nxt.value is not None
+        state = nxt.value
+    pick_resp = rec.recommend(state, target_team_id="CLOUD9", patch_window="14.22-14.24", top_k=6)
+    assert pick_resp.nextSide == "BLUE" and pick_resp.nextAction == "PICK"
+    for item in pick_resp.recommendations:
+        assert item.evidence.side == "BLUE"
+        assert item.sampleSize == item.evidence.sampleSize == item.evidence.picks
+
+    with pytest.raises(ValueError, match="targetTeamId"):
+        rec.recommend(state, target_team_id="GENG", patch_window="14.22-14.24", top_k=6)

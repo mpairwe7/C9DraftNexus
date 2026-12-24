@@ -503,7 +503,10 @@ def assert_series_invariants(state: DraftSeriesState) -> list[str]:
     counted_b = 0
     completed_games = 0
 
-    for game in state.games:
+    expected_lockouts_meta: dict[str, tuple[int, str, str]] = {}
+    for g_idx, game in enumerate(state.games):
+        if game.game_number != g_idx + 1:
+            violations.append(f"Game index {g_idx} has non-sequential game_number {game.game_number}.")
         if game.blue_team_id == game.red_team_id:
             violations.append(f"Game {game.game_number} assigns same team to both sides.")
         if {game.blue_team_id, game.red_team_id} != {state.team_a_id, state.team_b_id}:
@@ -531,6 +534,13 @@ def assert_series_invariants(state: DraftSeriesState) -> list[str]:
             if action.action == "PICK":
                 picked_in_game.append(action.champion_id)
 
+        exp_bb = tuple(a.champion_id for a in game.actions if a.side == "BLUE" and a.action == "BAN")
+        exp_rb = tuple(a.champion_id for a in game.actions if a.side == "RED" and a.action == "BAN")
+        exp_bp = tuple(a.champion_id for a in game.actions if a.side == "BLUE" and a.action == "PICK")
+        exp_rp = tuple(a.champion_id for a in game.actions if a.side == "RED" and a.action == "PICK")
+        if (game.blue_bans, game.red_bans, game.blue_picks, game.red_picks) != (exp_bb, exp_rb, exp_bp, exp_rp):
+            violations.append(f"Game {game.game_number} pick/ban summary arrays diverge from actions.")
+
         if game.completed:
             completed_games += 1
             if len(game.actions) != len(DRAFT_SCHEDULE):
@@ -542,6 +552,11 @@ def assert_series_invariants(state: DraftSeriesState) -> list[str]:
             else:
                 violations.append(f"Completed Game {game.game_number} has invalid winner '{game.winner_team_id}'.")
             prior_picked.update(picked_in_game)
+            for action in game.actions:
+                if action.action == "PICK":
+                    expected_lockouts_meta[action.champion_id] = (game.game_number, action.team_id, action.side)
+        elif game.winner_team_id is not None:
+            violations.append(f"Incomplete Game {game.game_number} must have winner_team_id=None.")
 
     if (state.team_a_wins, state.team_b_wins) != (counted_a, counted_b):
         violations.append(
@@ -554,6 +569,14 @@ def assert_series_invariants(state: DraftSeriesState) -> list[str]:
     locked_set = {entry.champion_id for entry in state.fearless_lockouts}
     if len(locked_set) != len(state.fearless_lockouts) or locked_set != prior_picked:
         violations.append("fearless_lockouts set does not match completed game picks.")
+    else:
+        for entry in state.fearless_lockouts:
+            if expected_lockouts_meta.get(entry.champion_id) != (
+                entry.game_number,
+                entry.picked_by_team_id,
+                entry.side,
+            ):
+                violations.append(f"Fearless lockout metadata mismatch for '{entry.champion_id}'.")
 
     expected_complete = max(state.team_a_wins, state.team_b_wins) == 3
     if state.completed != expected_complete:

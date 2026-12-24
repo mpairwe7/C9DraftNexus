@@ -176,8 +176,11 @@ export function computeSnapshotRecommendations(
     const oppWr = shrunk(prior.oppWins, prior.oppPicks, baseWr);
     const teamWr = shrunk(prior.teamWins, prior.teamPicks, baseWr);
     const comfortHit = Math.min(1, (prior.comfortGames / 6) * 0.65 + prior.comfortWinRate * 0.35);
-    const propensity = Math.min(1, (prior.oppPicks + prior.oppBans * 0.55) / 18);
-    const n = prior.teamPicks + prior.oppPicks > 0 ? prior.teamPicks + prior.oppPicks : prior.globalPicks;
+    const totalGames = Math.max(1, DEMO_SNAPSHOT.initialRecommendations.winProb.sampleSize);
+    const propensity = Math.min(1, prior.oppPicks / Math.max(3, totalGames * 0.16));
+    const oppSide = next.side === "BLUE" ? "RED" : "BLUE";
+    const evidenceSide = next.action === "BAN" ? oppSide : next.side;
+    const n = next.action === "BAN" ? prior.oppPicks : prior.teamPicks;
 
     let winDelta: number;
     let score: number;
@@ -212,14 +215,14 @@ export function computeSnapshotRecommendations(
         source: "GRID-schema Snapshot",
         teamId: next.teamId,
         opponentId,
-        side: next.side,
-        gameNumber: game.gameNumber,
+        side: evidenceSide,
+        gameNumber: null,
         patchWindow,
         sampleSize: n,
-        wins: next.action === "BAN" ? prior.oppWins : prior.teamWins + sideWins,
-        picks: next.action === "BAN" ? prior.oppPicks : prior.teamPicks + sidePicks,
+        wins: next.action === "BAN" ? prior.oppWins : prior.teamWins,
+        picks: next.action === "BAN" ? prior.oppPicks : prior.teamPicks,
         bans: next.action === "BAN" ? prior.oppBans : 0,
-        note: `Offline snapshot mode | ${next.side} | G${game.gameNumber} | ${patchWindow}`,
+        note: `Offline snapshot mode | ${evidenceSide} | All games | ${patchWindow}`,
       },
     };
   });
@@ -309,6 +312,9 @@ export function buildSnapshotBrief(
   state: DraftSeriesState,
   targetTeamId: string,
   patchWindow: string,
+  title: "LOL" | "VALORANT" = "LOL",
+  valorantMap = "Ascent",
+  valorantOpponentId = "SEN",
 ): ExportBriefResponse {
   const game = getCurrentGame(state);
   const recs = computeSnapshotRecommendations(state, targetTeamId, patchWindow, 5);
@@ -333,6 +339,22 @@ export function buildSnapshotBrief(
       (r) => `- **${r.displayName}** (${r.role}) — score \`${r.score.toFixed(1)}\`, win delta \`${(r.winDelta * 100).toFixed(1)}%\`, n=\`${r.sampleSize}\` (${r.confidenceTier})`,
     ),
   ];
+  if (title === "VALORANT") {
+    const vScout = getSnapshotValorantScouting(targetTeamId, valorantOpponentId, valorantMap);
+    lines.push(
+      "",
+      `## VALORANT Scouting Snapshot (${vScout.opponentId} on ${vScout.mapName}, n=${vScout.totalMaps} maps / ${vScout.totalRounds} rounds)`,
+    );
+    const op = vScout.operatorTendencies[0];
+    if (op) {
+      lines.push(
+        `- Operator: **${op.playerName}** (${op.agent}) — buy rate \`${Math.round(op.buyRate * 100)}%\`, FK/FD \`${op.fkFdRatio.toFixed(2)}\`, side \`${op.preferredSide}\``,
+      );
+    }
+    for (const u of vScout.utilityEfficiency) {
+      lines.push(`- ${u.metric}: \`${u.teamValue}${u.unit}\` (baseline \`${u.leagueBaseline}${u.unit}\`, n=${u.roundsSampled} rounds)`);
+    }
+  }
   return {
     generatedAt,
     filename: `c9-draftnexus-${state.teamAId.toLowerCase()}-vs-${state.teamBId.toLowerCase()}-g${game.gameNumber}.md`,

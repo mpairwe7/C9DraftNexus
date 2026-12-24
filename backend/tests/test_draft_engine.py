@@ -123,3 +123,29 @@ def test_fuzz_50_bo5_series() -> None:
             assert adv.ok and adv.value is not None
             state = adv.value
             assert assert_series_invariants(state) == []
+
+
+def test_invariants_catch_summary_divergence_and_lockout_metadata() -> None:
+    fixture = _load_fixture()
+    created = create_series("py-corrupt", "CLOUD9", "TL", fixture["championPool"], blue_team_id="CLOUD9")
+    assert created.ok and created.value is not None
+    state = created.value
+
+    raw = state_to_dict(state)
+    raw["games"][0]["gameNumber"] = 4
+    raw["games"][0]["bluePicks"] = ["Azir"]
+    raw["games"][0]["winnerTeamId"] = "CLOUD9"
+    violations = assert_series_invariants(state_from_dict(raw))
+    assert any("non-sequential game_number" in v for v in violations)
+    assert any("diverge from actions" in v for v in violations)
+    assert any("winner_team_id=None" in v for v in violations)
+
+    for i in range(20):
+        nxt = apply_draft_action(state, fixture["championPool"][i])
+        assert nxt.ok and nxt.value is not None
+        state = nxt.value
+    adv = record_game_result_and_advance(state, "CLOUD9")
+    assert adv.ok and adv.value is not None
+    raw_adv = state_to_dict(adv.value)
+    raw_adv["fearlessLockouts"][0]["pickedByTeamId"] = "TL"
+    assert any("metadata mismatch" in v for v in assert_series_invariants(state_from_dict(raw_adv)))
