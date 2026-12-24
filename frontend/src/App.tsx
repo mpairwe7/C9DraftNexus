@@ -1,9 +1,12 @@
+import { getCurrentGame } from "@c9/draft-engine";
 import { Check, Copy, Download, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { exportCoachBrief } from "./api/client.ts";
+import { computeSnapshotRecommendations } from "./api/demoSnapshot.ts";
 import type { ExportBriefResponse } from "./api/types.ts";
 import { ChampionPoolGrid } from "./components/ChampionPoolGrid.tsx";
 import { DraftBoard } from "./components/DraftBoard.tsx";
+import { DraftMomentumChart } from "./components/DraftMomentumChart.tsx";
 import { FearlessVault } from "./components/FearlessVault.tsx";
 import { HeaderBar } from "./components/HeaderBar.tsx";
 import { RecommendationsPanel } from "./components/RecommendationsPanel.tsx";
@@ -38,11 +41,42 @@ export function App() {
   const isLol = store.activeTitle === "LOL";
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("demo") === "1") {
+      useDraftStore.getState().loadInstantDemo();
+    } else if (params.get("title")?.toLowerCase() === "valorant") {
+      useDraftStore.getState().setActiveTitle("VALORANT");
+    }
+  }, []);
+
+  useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
     };
+  }, []);
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT";
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !inField) {
+        e.preventDefault();
+        useDraftStore.getState().undo();
+      } else if (e.key === "/" && !inField && useDraftStore.getState().activeTitle === "LOL") {
+        e.preventDefault();
+        document.getElementById("champion-search")?.focus();
+      } else if (e.key === "Escape") {
+        useDraftStore.getState().clearError();
+        setBrief(null);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
   const recsQuery = useRecommendationsQuery(store.series, store.patchWindow, isLol);
@@ -59,6 +93,28 @@ export function App() {
     !isLol,
   );
   const simQuery = useSimulationQuery(store.series, store.patchWindow, simSeed, isLol);
+
+  function handleAiStep() {
+    const topRec =
+      recsQuery.data?.data.recommendations[0] ??
+      computeSnapshotRecommendations(store.series, "CLOUD9", store.patchWindow, 1)
+        .recommendations[0];
+    if (topRec) {
+      store.applyAction(topRec.championId);
+    }
+  }
+
+  function handleAutoFillGame() {
+    for (let i = 0; i < 20; i += 1) {
+      const state = useDraftStore.getState().series;
+      const game = getCurrentGame(state);
+      if (state.completed || game.completed || game.actions.length >= 20) break;
+      const top = computeSnapshotRecommendations(state, "CLOUD9", store.patchWindow, 1)
+        .recommendations[0];
+      if (!top) break;
+      useDraftStore.getState().applyAction(top.championId);
+    }
+  }
 
   async function handleExportBrief() {
     setExporting(true);
@@ -171,8 +227,13 @@ export function App() {
           </section>
         ) : null}
 
-        {store.activeTitle === "LOL" ? (
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        {isLol ? (
+          <div
+            id="panel-lol"
+            role="tabpanel"
+            aria-labelledby="tab-lol"
+            className="grid grid-cols-1 gap-4 xl:grid-cols-12"
+          >
             <div className="space-y-4 xl:col-span-8">
               <DraftBoard
                 series={store.series}
@@ -183,8 +244,11 @@ export function App() {
                 onUndo={store.undo}
                 onSwapSides={store.swapSides}
                 onCompleteGame={store.completeGame}
+                onAiStep={handleAiStep}
+                onAutoFillGame={handleAutoFillGame}
                 onDismissError={store.clearError}
               />
+              <DraftMomentumChart series={store.series} opponentId={store.opponentId} />
               <ChampionPoolGrid
                 series={store.series}
                 onSelectChampion={store.applyAction}
@@ -212,12 +276,14 @@ export function App() {
             </div>
           </div>
         ) : (
-          <ValorantScoutingView
-            data={valScoutQuery.data?.data ?? null}
-            loading={valScoutQuery.isLoading}
-            selectedMap={store.valorantMap}
-            onMapChange={store.setValorantMap}
-          />
+          <div id="panel-valorant" role="tabpanel" aria-labelledby="tab-valorant">
+            <ValorantScoutingView
+              data={valScoutQuery.data?.data ?? null}
+              loading={valScoutQuery.isLoading}
+              selectedMap={store.valorantMap}
+              onMapChange={store.setValorantMap}
+            />
+          </div>
         )}
       </main>
     </div>

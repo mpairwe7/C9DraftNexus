@@ -4,18 +4,49 @@ import {
   type DraftError,
   type DraftSeriesState,
 } from "@c9/draft-engine";
-import { AlertTriangle, ArrowLeftRight, CheckCircle2, Trophy, Undo2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Bot,
+  CheckCircle2,
+  FastForward,
+  Trophy,
+  Undo2,
+  X,
+} from "lucide-react";
 import { DEMO_SNAPSHOT } from "../api/demoSnapshot.ts";
-import type { WinProbEstimate } from "../api/types.ts";
+import type { Role, WinProbEstimate } from "../api/types.ts";
 import { WinProbBar } from "./WinProbBar.tsx";
 
-const CHAMP_NAMES = new Map(
-  DEMO_SNAPSHOT.championCatalog.map((c) => [c.championId, c.displayName]),
+const ROLES: Role[] = ["TOP", "JNG", "MID", "BOT", "SUP"];
+const CHAMP_META = new Map(
+  DEMO_SNAPSHOT.championCatalog.map((c) => [c.championId, c]),
 );
 
 function champLabel(id: string | undefined): string {
   if (!id) return "—";
-  return CHAMP_NAMES.get(id) ?? id;
+  return CHAMP_META.get(id)?.displayName ?? id;
+}
+
+function summarizeComp(picks: readonly string[]): {
+  filledRoles: Set<Role>;
+  topTags: string[];
+} {
+  const filledRoles = new Set<Role>();
+  const tagCounts = new Map<string, number>();
+  for (const id of picks) {
+    const meta = CHAMP_META.get(id);
+    if (!meta) continue;
+    filledRoles.add(meta.role);
+    for (const tag of meta.tags) {
+      tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+    }
+  }
+  const topTags = [...tagCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([tag]) => tag);
+  return { filledRoles, topTags };
 }
 
 interface DraftBoardProps {
@@ -27,6 +58,8 @@ interface DraftBoardProps {
   onUndo: () => void;
   onSwapSides: () => void;
   onCompleteGame: (winnerTeamId: string) => void;
+  onAiStep: () => void;
+  onAutoFillGame: () => void;
   onDismissError: () => void;
 }
 
@@ -39,12 +72,18 @@ export function DraftBoard({
   onUndo,
   onSwapSides,
   onCompleteGame,
+  onAiStep,
+  onAutoFillGame,
   onDismissError,
 }: DraftBoardProps) {
   const game = getCurrentGame(series);
   const nextStep = getNextStep(series);
   const canSwap = !series.completed && !game.completed && game.actions.length === 0;
   const readyForWinner = !series.completed && !game.completed && game.actions.length === 20;
+  const canSpar = !series.completed && !game.completed && game.actions.length < 20;
+
+  const blueComp = summarizeComp(game.bluePicks);
+  const redComp = summarizeComp(game.redPicks);
 
   return (
     <section
@@ -64,7 +103,27 @@ export function DraftBoard({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onAiStep}
+            disabled={!canSpar}
+            className="inline-flex items-center gap-1.5 rounded border border-c9/45 bg-c9/12 px-2.5 py-1 text-xs font-medium text-c9 transition-colors hover:bg-c9/20 disabled:cursor-not-allowed disabled:opacity-40"
+            title="Apply the top-ranked legal recommendation for the current step"
+          >
+            <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+            AI Step
+          </button>
+          <button
+            type="button"
+            onClick={onAutoFillGame}
+            disabled={!canSpar}
+            className="inline-flex items-center gap-1.5 rounded border border-line bg-elevated px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:border-c9/60 disabled:cursor-not-allowed disabled:opacity-40"
+            title="Fill remaining steps of this game with top legal recommendations"
+          >
+            <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
+            Auto-Fill Game
+          </button>
           <button
             type="button"
             onClick={onSwapSides}
@@ -172,15 +231,35 @@ export function DraftBoard({
               );
             })}
           </ol>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2.5 text-[10px]">
+            <div className="flex gap-1">
+              {ROLES.map((r) => (
+                <span
+                  key={`br-${r}`}
+                  className={`rounded px-1.5 py-0.5 font-medium ${
+                    blueComp.filledRoles.has(r)
+                      ? "bg-c9/20 text-c9"
+                      : "bg-canvas text-ink-subtle"
+                  }`}
+                >
+                  {r}
+                </span>
+              ))}
+            </div>
+            {blueComp.topTags.length > 0 ? (
+              <span className="capitalize text-ink-muted">
+                {blueComp.topTags.join(" · ")}
+              </span>
+            ) : null}
+          </div>
         </div>
 
         <div className="flex flex-col items-center justify-center gap-3 bg-canvas/50 p-4 text-center">
           {series.completed ? (
             <>
               <Trophy className="h-6 w-6 text-positive" aria-hidden="true" />
-              <div className="text-sm font-semibold text-ink">
-                Series Complete
-              </div>
+              <div className="text-sm font-semibold text-ink">Series Complete</div>
               <p className="text-xs text-ink-muted">
                 {series.winnerTeamId} won {series.teamAWins}–{series.teamBWins} with{" "}
                 <span className="tabular-nums">{series.fearlessLockouts.length}</span> champs locked.
@@ -226,7 +305,7 @@ export function DraftBoard({
               </span>
               <div className="text-base font-semibold text-ink">{nextStep.teamId}</div>
               <p className="text-xs text-ink-muted">
-                Phase {nextStep.phase.replace("_", " ")} — pick from recommendations or champion pool below.
+                Phase {nextStep.phase.replace("_", " ")} — pick from recommendations, pool, or click AI Step.
               </p>
               <div className="tabular-nums text-[11px] text-ink-subtle">
                 {series.fearlessLockouts.length} series Fearless lockouts active
@@ -284,10 +363,34 @@ export function DraftBoard({
               );
             })}
           </ol>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2.5 text-[10px]">
+            {redComp.topTags.length > 0 ? (
+              <span className="capitalize text-ink-muted">
+                {redComp.topTags.join(" · ")}
+              </span>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-1">
+              {ROLES.map((r) => (
+                <span
+                  key={`rr-${r}`}
+                  className={`rounded px-1.5 py-0.5 font-medium ${
+                    redComp.filledRoles.has(r)
+                      ? "bg-red-side/20 text-red-side"
+                      : "bg-canvas text-ink-subtle"
+                  }`}
+                >
+                  {r}
+                </span>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-1 border-t border-line bg-canvas/60 px-4 py-2 overflow-x-auto">
+      <div className="flex items-center gap-1 overflow-x-auto border-t border-line bg-canvas/60 px-4 py-2">
         {Array.from({ length: 20 }).map((_, idx) => {
           const done = idx < game.actions.length;
           const active = idx === game.actions.length && !series.completed;
@@ -300,7 +403,7 @@ export function DraftBoard({
                   ? `Step ${idx + 1}: ${action.side} ${action.action} ${champLabel(action.championId)}`
                   : `Step ${idx + 1}`
               }
-              className={`h-1.5 flex-1 min-w-[14px] rounded-full transition-colors ${
+              className={`h-1.5 min-w-[14px] flex-1 rounded-full transition-colors ${
                 active
                   ? nextStep?.side === "BLUE"
                     ? "bg-c9"

@@ -17,6 +17,7 @@ function renderApp() {
 
 describe("C9 DraftNexus UI", () => {
   beforeEach(() => {
+    window.history.replaceState({}, "", "/");
     useDraftStore.getState().resetSeries("TL");
     useDraftStore.getState().setActiveTitle("LOL");
     vi.stubGlobal(
@@ -25,7 +26,7 @@ describe("C9 DraftNexus UI", () => {
     );
   });
 
-  it("falls back to Snapshot Mode, loads Instant Demo, rejects Fearless-locked click, switches to VALORANT, and exports brief", async () => {
+  it("falls back to Snapshot Mode, loads Instant Demo, rejects Fearless-locked click, spars with AI Step/Auto-Fill, switches to VALORANT via keyboard, and exports brief", async () => {
     renderApp();
 
     await waitFor(() => {
@@ -35,34 +36,46 @@ describe("C9 DraftNexus UI", () => {
     fireEvent.click(screen.getByRole("button", { name: /Launch Instant Demo/i }));
     expect(screen.getByText(/Game 3 of 5/i)).toBeInTheDocument();
     expect(screen.getByText(/20 \/ 60 locked/i)).toBeInTheDocument();
+    expect(screen.getByLabelText("Draft momentum timeline")).toBeInTheDocument();
 
     const azirBtn = screen.getByRole("button", { name: /^Azir\s+MID/i });
     fireEvent.click(azirBtn);
     expect(screen.getByRole("alert")).toHaveTextContent("CHAMPION_FEARLESS_LOCKED");
 
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: /^Ban$/i }).length).toBeGreaterThan(0);
-    });
-    const banButtons = screen.getAllByRole("button", { name: /^Ban$/i });
-    const firstBan = banButtons[0];
-    if (firstBan) fireEvent.click(firstBan);
+    fireEvent.click(screen.getByRole("button", { name: /AI Step/i }));
     expect(screen.getByText(/Step 4 \/ 20/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Auto-Fill Game/i }));
+    expect(screen.getByText(/Game 3 draft complete/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Export Brief/i }));
     await waitFor(() => {
       expect(screen.getByLabelText("Exported coach brief")).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("tab", { name: "VALORANT" }));
+    fireEvent.keyDown(screen.getByRole("tab", { name: "League of Legends" }), {
+      key: "ArrowRight",
+    });
     await waitFor(() => {
       expect(screen.getByLabelText("Operator tendencies")).toBeInTheDocument();
       expect(screen.getByLabelText("Utility efficiency")).toBeInTheDocument();
+      expect(screen.getByLabelText("Cloud9 anti-strat playbook")).toBeInTheDocument();
     });
 
     fireEvent.change(screen.getByLabelText("VALORANT opponent"), { target: { value: "G2" } });
     fireEvent.click(screen.getByRole("button", { name: /Export Brief/i }));
     await waitFor(() => {
-      expect(screen.getByLabelText("Exported coach brief")).toHaveTextContent("VALORANT Scouting Snapshot (G2 on Ascent");
+      expect(screen.getByLabelText("Exported coach brief")).toHaveTextContent(
+        "VALORANT Scouting Snapshot (G2 on Ascent",
+      );
+    });
+  });
+
+  it("supports ?title=valorant query param on initial load", async () => {
+    window.history.replaceState({}, "", "/?title=valorant");
+    renderApp();
+    await waitFor(() => {
+      expect(screen.getByLabelText("Cloud9 anti-strat playbook")).toBeInTheDocument();
     });
   });
 });
