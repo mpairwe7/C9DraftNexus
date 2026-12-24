@@ -36,3 +36,4 @@ backend/data/aggregates/*.duckdb
 .DS_Store
 Thumbs.db
 coverage/
+.env*
