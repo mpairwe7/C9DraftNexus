@@ -229,7 +229,7 @@ export function computeSnapshotRecommendations(
         deltaFromNeutral: Math.round((blueWinProb - 0.5) * 10000) / 10000,
         sampleSize: DEMO_SNAPSHOT.initialRecommendations.winProb.sampleSize,
         modelSource: "snapshot_empirical_bayes",
-        cvBrierScore: DEMO_SNAPSHOT.modelCvBrierScore ?? null,
+        cvBrierScore: null,
       },
       recommendations: [],
       availableCount: available.length,
@@ -261,6 +261,7 @@ export function computeSnapshotRecommendations(
     const comfortHit = Math.min(1, (prior.comfortGames / 6) * 0.65 + prior.comfortWinRate * 0.35);
     const propensity = Math.min(1, prior.oppPicks / Math.max(3, totalGames * 0.16));
     const { syn, cnt } = tagDelta(cid, allyPicks, enemyPicks);
+    const counterBonus = next.action === "BAN" ? tagDelta(cid, enemyPicks, allyPicks).cnt : cnt;
     const n = next.action === "BAN" ? prior.oppPicks : prior.teamPicks;
 
     let winDelta: number;
@@ -269,13 +270,13 @@ export function computeSnapshotRecommendations(
     if (next.action === "BAN") {
       winDelta = (oppWr - 0.5) * 0.65 + (baseWr - 0.5) * 0.35;
       const oppThreat = propensity * 0.42 + Math.max(0, oppWr - 0.46) * 0.9;
-      score = winDelta * 90 + oppThreat * 24 + cnt * 35 - (prior.comfortGames >= 4 ? 2.2 : 0);
+      score = winDelta * 90 + oppThreat * 24 + counterBonus * 35 - (prior.comfortGames >= 4 ? 2.2 : 0);
       rationale = `Denies ${opponentId} ${evidenceSide} priority (propensity ${Math.round(propensity * 100)}%, opp WR ${(oppWr * 100).toFixed(1)}%, n=${n}).`;
     } else {
       const roleFit = filledRoles.has(role) ? -0.14 : 0;
-      winDelta = teamWr * 0.55 + sideWr * 0.45 - 0.5 + syn + cnt + roleFit * 0.15;
+      winDelta = teamWr * 0.55 + sideWr * 0.45 - 0.5 + syn + counterBonus + roleFit * 0.15;
       score = winDelta * 100 + comfortHit * 14 + propensity * 3.5 + roleFit * 45;
-      rationale = `${role} fit for ${next.teamId}; comfort ${Math.round(comfortHit * 100)}%, side WR ${(sideWr * 100).toFixed(1)}%, syn +${(syn * 100).toFixed(1)}%, cnt +${(cnt * 100).toFixed(1)}%.`;
+      rationale = `${role} fit for ${next.teamId}; comfort ${Math.round(comfortHit * 100)}%, side WR ${(sideWr * 100).toFixed(1)}%, syn +${(syn * 100).toFixed(1)}%, cnt +${(counterBonus * 100).toFixed(1)}%.`;
     }
 
     return {
@@ -288,7 +289,7 @@ export function computeSnapshotRecommendations(
       comfortHit: Math.round(comfortHit * 1000) / 1000,
       propensity: Math.round(propensity * 1000) / 1000,
       synergyBonus: syn,
-      counterBonus: cnt,
+      counterBonus,
       sampleSize: n,
       confidenceTier: tier(n),
       rationale,
@@ -320,7 +321,7 @@ export function computeSnapshotRecommendations(
       deltaFromNeutral: Math.round((blueWinProb - 0.5) * 10000) / 10000,
       sampleSize: DEMO_SNAPSHOT.initialRecommendations.winProb.sampleSize,
       modelSource: "snapshot_empirical_bayes",
-      cvBrierScore: DEMO_SNAPSHOT.modelCvBrierScore ?? null,
+      cvBrierScore: null,
     },
     recommendations: items.slice(0, topK),
     availableCount: available.length,

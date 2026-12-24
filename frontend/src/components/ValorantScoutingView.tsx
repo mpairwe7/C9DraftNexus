@@ -125,7 +125,9 @@ export function ValorantScoutingView({
   onMapChange,
 }: ValorantScoutingViewProps) {
   const op = data?.operatorTendencies[0] ?? null;
-  const activeMapStat = data?.mapStats.find((m) => m.mapName === selectedMap) ?? null;
+  const displayedMap = data?.mapName ?? selectedMap;
+  const isMapMismatch = Boolean(data && data.mapName !== selectedMap);
+  const activeMapStat = data?.mapStats.find((m) => m.mapName === displayedMap) ?? null;
   const topZone = op?.zones[0] ?? null;
   const sortedUtil = [...(data?.utilityEfficiency ?? [])].sort((a, b) => a.delta - b.delta);
   const weakestUtil = sortedUtil[0] ?? null;
@@ -165,8 +167,12 @@ export function ValorantScoutingView({
         </div>
       </div>
 
-      {loading && !data ? (
-        <div className="h-64 animate-pulse rounded-lg border border-line bg-panel" />
+      {loading && (!data || isMapMismatch) ? (
+        <div
+          aria-busy="true"
+          aria-label={`Loading ${selectedMap} scouting data`}
+          className="h-64 animate-pulse rounded-lg border border-line bg-panel"
+        />
       ) : !data ? (
         <div className="rounded-lg border border-line bg-panel p-6 text-xs text-ink-muted">
           No VALORANT scouting slice available.
@@ -180,7 +186,7 @@ export function ValorantScoutingView({
             <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
               <ShieldAlert className="h-4 w-4 text-warn" aria-hidden="true" />
               <h3 className="text-sm font-semibold text-ink">
-                Cloud9 Anti-Strat Playbook · {data.opponentId} on {selectedMap}
+                Cloud9 Anti-Strat Playbook · {data.opponentId} on {displayedMap}
               </h3>
             </div>
             <div className="grid grid-cols-1 divide-y divide-line md:grid-cols-3 md:divide-x md:divide-y-0">
@@ -202,7 +208,7 @@ export function ValorantScoutingView({
                     {op.roundsPlayed} rds).
                   </p>
                 ) : (
-                  <p className="text-ink-subtle">Insufficient Operator samples on {selectedMap}.</p>
+                  <p className="text-ink-subtle">Insufficient Operator samples on {displayedMap}.</p>
                 )}
               </div>
 
@@ -239,7 +245,7 @@ export function ValorantScoutingView({
                     )}
                   </p>
                 ) : (
-                  <p className="text-ink-subtle">No side split available for {selectedMap}.</p>
+                  <p className="text-ink-subtle">No side split available for {displayedMap}.</p>
                 )}
               </div>
 
@@ -275,7 +281,7 @@ export function ValorantScoutingView({
               <div className="flex items-center gap-2">
                 <Crosshair className="h-4 w-4 text-red-side" aria-hidden="true" />
                 <h3 className="text-sm font-semibold text-ink">
-                  Operator Tendencies · {selectedMap}
+                  Operator Tendencies · {displayedMap}
                 </h3>
               </div>
               {op ? (
@@ -315,10 +321,10 @@ export function ValorantScoutingView({
                   <svg
                     viewBox="0 0 100 100"
                     role="img"
-                    aria-label={`Operator sightline heatmap on ${selectedMap}`}
+                    aria-label={`Operator sightline heatmap on ${displayedMap}`}
                     className="h-52 w-full rounded border border-line bg-[#080C14]"
                   >
-                    <MapFloorplan mapName={selectedMap} />
+                    <MapFloorplan mapName={displayedMap} />
                     {op.zones.map((z) => {
                       const r = 4 + z.share * 18;
                       return (
