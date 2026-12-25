@@ -357,4 +357,26 @@ describe("C9 DraftNexus UI", () => {
     });
     expect(screen.queryByRole("button", { name: /^Copied$/i })).not.toBeInTheDocument();
   });
+
+  it("saves recovery state on empty Game 1 side swap, bumps repeated announcements, and reveals Pool on /", async () => {
+    renderApp();
+
+    fireEvent.click(screen.getByRole("button", { name: /Swap Sides/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Reset to Game 1/i }));
+    const undoReset = screen.getByRole("button", { name: /Undo Series reset/i });
+    fireEvent.click(undoReset);
+    expect(useDraftStore.getState().series.games[0]?.blueTeamId).toBe("TL");
+
+    const seqBefore = useDraftStore.getState().announcementSeq;
+    act(() => {
+      useDraftStore.getState().announce("Retrying live API connection.");
+      useDraftStore.getState().announce("Retrying live API connection.");
+    });
+    expect(useDraftStore.getState().announcementSeq).toBe(seqBefore + 2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Vault" }));
+    expect(useUiStore.getState().mobilePane).toBe("vault");
+    fireEvent.keyDown(window, { key: "/" });
+    expect(useUiStore.getState().mobilePane).toBe("pool");
+  });
 });

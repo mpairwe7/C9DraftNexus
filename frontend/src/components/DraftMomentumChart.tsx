@@ -86,7 +86,7 @@ export const DraftMomentumChart = memo(function DraftMomentumChart({
       </div>
 
       <div
-        role="img"
+        role="group"
         aria-label={`${game.blueTeamId} Blue win probability curve from ${startPct.toFixed(1)}% at draft start to ${currentPct.toFixed(1)}% (${swingLabel} swing across ${game.actions.length} steps)`}
         className="h-32 w-full px-3 py-2"
       >

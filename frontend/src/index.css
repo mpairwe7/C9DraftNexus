@@ -26,6 +26,12 @@
   --radius-panel: 0.5rem;
 }
 
+:root {
+  --scroll-offset: calc(8.5rem + env(safe-area-inset-top));
+  --control-min-h: 2rem;
+  --panel-pad: 1rem;
+}
+
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -49,9 +55,6 @@
   --color-warn: #fbbf24;
   --shadow-panel: 0 1px 2px rgba(2, 6, 23, 0.45);
   --scrollbar-thumb: #3c5175;
-  --scroll-offset: calc(8.5rem + env(safe-area-inset-top));
-  --control-min-h: 2rem;
-  --panel-pad: 1rem;
 }
 
 :root[data-theme="light"] {

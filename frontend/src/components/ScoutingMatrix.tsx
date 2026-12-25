@@ -164,7 +164,7 @@ export const ScoutingMatrix = memo(function ScoutingMatrix({
                 Pick vs Ban Presence (%)
               </h3>
               <div
-                role="img"
+                role="group"
                 aria-label={`Pick and ban presence chart against ${data.opponentId}: ${chartData
                   .slice(0, 4)
                   .map((c) => `${c.name} ${c.pickPct}% pick / ${c.banPct}% ban`)

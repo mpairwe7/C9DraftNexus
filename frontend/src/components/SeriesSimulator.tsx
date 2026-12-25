@@ -87,7 +87,7 @@ export const SeriesSimulator = memo(function SeriesSimulator({
           </div>
 
           <div
-            role="img"
+            role="group"
             aria-label={`Bo5 score distribution for ${data.teamAId} vs ${data.teamBId} across ${data.iterations} simulated series: ${distData
               .map((d) => `${d.score} ${d.pct}%`)
               .join(", ")}`}

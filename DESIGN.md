@@ -40,7 +40,7 @@ Verified mathematically by [designSystem.test.tsx](frontend/src/tests/designSyst
 
 - **WCAG 2.2 SC 2.5.8 Target Size**: Icon buttons enforce `min-width`/`min-height: max(28px, var(--control-min-h))`.
 - **Touch Adaptation (`@media (pointer: coarse)`)**: Overrides `--control-min-h` to `2.75rem` (`44px`) even in compact mode.
-- **WCAG 2.2 SC 2.4.11 Focus Not Obscured**: `scroll-padding-top: var(--scroll-offset)` (`4.25rem` mobile / `5.5rem` desktop) and `scroll-padding-bottom: 5rem` keep focused elements clear of sticky header and mobile bottom navigation.
+- **WCAG 2.2 SC 2.4.11 Focus Not Obscured**: `scroll-padding-top: var(--scroll-offset)` (`calc(8.5rem + env(safe-area-inset-top))` below `768px` / `calc(6rem + env(safe-area-inset-top))` at `768px+`, dynamically updated via `ResizeObserver`) and `scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom))` keep focused elements clear of sticky header and mobile bottom navigation.
 - **Reduced Motion**: Stops infinite decorative loops (`.animate-pulse`, `.animate-spin`) and snaps bar width transitions without blanket-killing meaningful hover/focus color feedback.
 - **Forced Colors Mode**: Preserves `1px solid CanvasText` structural borders and `2px solid Highlight` selected/active outlines under Windows High Contrast.
 - **Print Mode**: Hides navigation/controls (`[data-print="hide"]`), disables sticky positioning/shadows, and applies high-contrast black-on-white panel boundaries.

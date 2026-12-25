@@ -31,9 +31,13 @@ function makeFreshSeries(opponentId: string): DraftSeriesState {
   return res.value;
 }
 
-function hasProgress(series: DraftSeriesState): boolean {
+function hasRecoverableState(series: DraftSeriesState): boolean {
   const current = getCurrentGame(series);
-  return current.actions.length > 0 || series.currentGameIndex > 0;
+  return (
+    current.actions.length > 0 ||
+    series.currentGameIndex > 0 ||
+    current.blueTeamId !== series.teamAId
+  );
 }
 
 export interface RecoverySnapshot {
@@ -57,6 +61,7 @@ export interface DraftStore {
   demoBanner: string | null;
   recoverySnapshot: RecoverySnapshot | null;
   lastAnnouncement: string;
+  announcementSeq: number;
 
   applyAction: (championId: string) => void;
   applySeriesBatch: (nextSeries: DraftSeriesState, label: string) => void;
@@ -92,11 +97,17 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
   demoBanner: null,
   recoverySnapshot: null,
   lastAnnouncement: "",
+  announcementSeq: 0,
 
   applyAction: (championId) => {
-    const res = applyDraftAction(get().series, championId);
+    const prev = get();
+    const res = applyDraftAction(prev.series, championId);
     if (!res.ok) {
-      set({ lastError: res.error, lastAnnouncement: `${res.error.code}: ${res.error.message}` });
+      set({
+        lastError: res.error,
+        lastAnnouncement: `${res.error.code}: ${res.error.message}`,
+        announcementSeq: prev.announcementSeq + 1,
+      });
       return;
     }
     const game = getCurrentGame(res.value);
@@ -110,6 +121,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       lastAnnouncement: last
         ? `${last.side} ${last.action} ${label}. Step ${Math.min(game.actions.length + 1, 20)} of 20.`
         : `Applied ${label}.`,
+      announcementSeq: prev.announcementSeq + 1,
     });
   },
 
@@ -127,13 +139,19 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       lastError: null,
       demoBanner: null,
       lastAnnouncement: `${label} applied. Game ${game.gameNumber} now at ${game.actions.length} of 20 actions.`,
+      announcementSeq: prev.announcementSeq + 1,
     });
   },
 
   undo: () => {
-    const res = undoLastAction(get().series);
+    const prev = get();
+    const res = undoLastAction(prev.series);
     if (!res.ok) {
-      set({ lastError: res.error, lastAnnouncement: `${res.error.code}: ${res.error.message}` });
+      set({
+        lastError: res.error,
+        lastAnnouncement: `${res.error.code}: ${res.error.message}`,
+        announcementSeq: prev.announcementSeq + 1,
+      });
       return;
     }
     const game = getCurrentGame(res.value);
@@ -142,13 +160,19 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       lastError: null,
       recoverySnapshot: null,
       lastAnnouncement: `Undid last action. Step ${Math.min(game.actions.length + 1, 20)} of 20.`,
+      announcementSeq: prev.announcementSeq + 1,
     });
   },
 
   swapSides: () => {
-    const res = swapCurrentGameSides(get().series);
+    const prev = get();
+    const res = swapCurrentGameSides(prev.series);
     if (!res.ok) {
-      set({ lastError: res.error, lastAnnouncement: `${res.error.code}: ${res.error.message}` });
+      set({
+        lastError: res.error,
+        lastAnnouncement: `${res.error.code}: ${res.error.message}`,
+        announcementSeq: prev.announcementSeq + 1,
+      });
       return;
     }
     const game = getCurrentGame(res.value);
@@ -157,28 +181,38 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       lastError: null,
       recoverySnapshot: null,
       lastAnnouncement: `Sides swapped. ${game.blueTeamId} on Blue, ${game.redTeamId} on Red.`,
+      announcementSeq: prev.announcementSeq + 1,
     });
   },
 
   completeGame: (winnerTeamId) => {
-    const res = recordGameResultAndAdvance(get().series, winnerTeamId);
+    const prev = get();
+    const res = recordGameResultAndAdvance(prev.series, winnerTeamId);
     if (!res.ok) {
-      set({ lastError: res.error, lastAnnouncement: `${res.error.code}: ${res.error.message}` });
+      set({
+        lastError: res.error,
+        lastAnnouncement: `${res.error.code}: ${res.error.message}`,
+        announcementSeq: prev.announcementSeq + 1,
+      });
       return;
     }
+    const winnerIsTeamB = res.value.winnerTeamId === res.value.teamBId;
+    const winnerScore = winnerIsTeamB ? res.value.teamBWins : res.value.teamAWins;
+    const loserScore = winnerIsTeamB ? res.value.teamAWins : res.value.teamBWins;
     set({
       series: res.value,
       lastError: null,
       recoverySnapshot: null,
       lastAnnouncement: res.value.completed
-        ? `Series complete. ${res.value.winnerTeamId} won ${res.value.teamAWins} to ${res.value.teamBWins}.`
+        ? `Series complete. ${res.value.winnerTeamId} won ${winnerScore} to ${loserScore}.`
         : `${winnerTeamId} won. Advancing to Game ${res.value.currentGameIndex + 1} with ${res.value.fearlessLockouts.length} Fearless lockouts.`,
+      announcementSeq: prev.announcementSeq + 1,
     });
   },
 
   loadInstantDemo: () => {
     const prev = get();
-    const capture = hasProgress(prev.series)
+    const capture = hasRecoverableState(prev.series)
       ? {
           label: "Instant Demo",
           series: prev.series,
@@ -195,13 +229,14 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       recoverySnapshot: capture,
       demoBanner: "Instant Demo loaded: Cloud9 1–1 Team Liquid (Game 3, 20 champions Fearless-locked).",
       lastAnnouncement: "Instant Demo loaded: Cloud9 1 to 1 Team Liquid, Game 3 with 20 Fearless lockouts.",
+      announcementSeq: prev.announcementSeq + 1,
     });
   },
 
   resetSeries: (nextOpponent) => {
     const prev = get();
     const opp = nextOpponent ?? prev.opponentId;
-    const capture = hasProgress(prev.series)
+    const capture = hasRecoverableState(prev.series)
       ? {
           label: "Series reset",
           series: prev.series,
@@ -216,11 +251,13 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       demoBanner: null,
       recoverySnapshot: capture,
       lastAnnouncement: `Series reset to Game 1 against ${opp}.`,
+      announcementSeq: prev.announcementSeq + 1,
     });
   },
 
   restoreRecoverySnapshot: () => {
-    const snap = get().recoverySnapshot;
+    const prev = get();
+    const snap = prev.recoverySnapshot;
     if (!snap) return;
     set({
       series: snap.series,
@@ -230,22 +267,24 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       recoverySnapshot: null,
       lastError: null,
       lastAnnouncement: `Restored state before ${snap.label}.`,
+      announcementSeq: prev.announcementSeq + 1,
     });
   },
 
   dismissRecoverySnapshot: () => set({ recoverySnapshot: null }),
 
   setActiveTitle: (activeTitle) =>
-    set({
+    set((prev) => ({
       activeTitle,
       lastError: null,
       lastAnnouncement: `Switched to ${activeTitle === "LOL" ? "League of Legends" : "VALORANT"} view.`,
-    }),
+      announcementSeq: prev.announcementSeq + 1,
+    })),
 
   setOpponent: (opponentId) => {
     const prev = get();
     if (opponentId === prev.opponentId) return;
-    const capture = hasProgress(prev.series)
+    const capture = hasRecoverableState(prev.series)
       ? {
           label: "Opponent switch",
           series: prev.series,
@@ -260,6 +299,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       demoBanner: null,
       recoverySnapshot: capture,
       lastAnnouncement: `Switched LoL opponent to ${opponentId}.`,
+      announcementSeq: prev.announcementSeq + 1,
     });
   },
 
@@ -279,10 +319,12 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
               dataSource === "live"
                 ? "Connected to Live FastAPI backend."
                 : "Switched to offline Snapshot Mode.",
+            announcementSeq: prev.announcementSeq + 1,
           }
         : {}),
     });
   },
-  announce: (lastAnnouncement) => set({ lastAnnouncement }),
+  announce: (lastAnnouncement) =>
+    set((prev) => ({ lastAnnouncement, announcementSeq: prev.announcementSeq + 1 })),
   clearError: () => set({ lastError: null }),
 }));

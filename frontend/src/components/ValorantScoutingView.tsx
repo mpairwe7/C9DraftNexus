@@ -405,7 +405,7 @@ export const ValorantScoutingView = memo(function ValorantScoutingView({
 
             <div className="p-4">
               <div
-                role="img"
+                role="group"
                 aria-label={`Utility efficiency comparison for ${data.opponentId} versus league average across ${data.utilityEfficiency.length} metrics`}
                 className="h-56 w-full"
               >

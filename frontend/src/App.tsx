@@ -63,9 +63,10 @@ function downloadTextFile(filename: string, content: string, mime: string) {
 
 function LiveAnnouncer() {
   const announcement = useDraftStore((s) => s.lastAnnouncement);
+  const seq = useDraftStore((s) => s.announcementSeq);
   return (
     <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-      {announcement}
+      {announcement ? `${announcement}${seq % 2 === 1 ? "\u00A0" : ""}` : ""}
     </div>
   );
 }
@@ -184,7 +185,15 @@ export function App() {
         useDraftStore.getState().activeTitle === "LOL"
       ) {
         e.preventDefault();
-        document.getElementById("champion-search")?.focus();
+        const uiState = useUiStore.getState();
+        if (uiState.mobilePane !== "all" && uiState.mobilePane !== "pool") {
+          uiState.setMobilePane("pool");
+          window.requestAnimationFrame(() => {
+            document.getElementById("champion-search")?.focus();
+          });
+        } else {
+          document.getElementById("champion-search")?.focus();
+        }
       } else if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey && !inField) {
         e.preventDefault();
         useUiStore.getState().toggleShortcuts();
