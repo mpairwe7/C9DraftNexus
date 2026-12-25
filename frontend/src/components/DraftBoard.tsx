@@ -14,6 +14,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { useMemo } from "react";
 import { DEMO_SNAPSHOT } from "../api/demoSnapshot.ts";
 import type { Role, WinProbEstimate } from "../api/types.ts";
 import { WinProbBar } from "./WinProbBar.tsx";
@@ -82,13 +83,13 @@ export function DraftBoard({
   const readyForWinner = !series.completed && !game.completed && game.actions.length === 20;
   const canSpar = !series.completed && !game.completed && game.actions.length < 20;
 
-  const blueComp = summarizeComp(game.bluePicks);
-  const redComp = summarizeComp(game.redPicks);
+  const blueComp = useMemo(() => summarizeComp(game.bluePicks), [game.bluePicks]);
+  const redComp = useMemo(() => summarizeComp(game.redPicks), [game.redPicks]);
 
   return (
     <section
       aria-label="Fearless Bo5 draft board"
-      className="overflow-hidden rounded-lg border border-line bg-panel"
+      className="ds-panel @container overflow-hidden"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
@@ -103,12 +104,12 @@ export function DraftBoard({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5" data-print="hide">
           <button
             type="button"
             onClick={onAiStep}
             disabled={!canSpar}
-            className="inline-flex items-center gap-1.5 rounded border border-c9/45 bg-c9/12 px-2.5 py-1 text-xs font-medium text-c9 transition-colors hover:bg-c9/20 disabled:cursor-not-allowed disabled:opacity-40"
+            className="ds-btn border border-c9/50 bg-c9/12 text-c9 hover:bg-c9/20"
             title="Apply the top-ranked legal recommendation for the current step"
           >
             <Bot className="h-3.5 w-3.5" aria-hidden="true" />
@@ -118,7 +119,7 @@ export function DraftBoard({
             type="button"
             onClick={onAutoFillGame}
             disabled={!canSpar}
-            className="inline-flex items-center gap-1.5 rounded border border-line bg-elevated px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:border-c9/60 disabled:cursor-not-allowed disabled:opacity-40"
+            className="ds-btn ds-btn-subtle"
             title="Fill remaining steps of this game with top legal recommendations"
           >
             <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
@@ -128,7 +129,7 @@ export function DraftBoard({
             type="button"
             onClick={onSwapSides}
             disabled={!canSwap}
-            className="inline-flex items-center gap-1.5 rounded border border-line bg-elevated px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:border-c9/60 disabled:cursor-not-allowed disabled:opacity-40"
+            className="ds-btn ds-btn-subtle"
           >
             <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
             Swap Sides
@@ -137,7 +138,7 @@ export function DraftBoard({
             type="button"
             onClick={onUndo}
             disabled={game.actions.length === 0 || series.completed}
-            className="inline-flex items-center gap-1.5 rounded border border-line bg-elevated px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:border-c9/60 disabled:cursor-not-allowed disabled:opacity-40"
+            className="ds-btn ds-btn-subtle"
           >
             <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
             Undo
@@ -162,7 +163,7 @@ export function DraftBoard({
       {lastError ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 border-b border-red-side/40 bg-red-side/12 px-4 py-2 text-xs text-ink"
+          className="flex items-center justify-between gap-2 border-b border-red-side/45 bg-red-side/12 px-4 py-2 text-xs text-ink"
         >
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-side" aria-hidden="true" />
@@ -174,15 +175,15 @@ export function DraftBoard({
             type="button"
             aria-label="Dismiss error"
             onClick={onDismissError}
-            className="rounded p-0.5 text-ink-muted hover:text-ink"
+            className="ds-icon-btn"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 divide-y divide-line md:grid-cols-[1fr_240px_1fr] md:divide-x md:divide-y-0">
-        <div className="p-4">
+      <div className="grid grid-cols-1 divide-y divide-line @3xl:grid-cols-[1fr_240px_1fr] @3xl:divide-x @3xl:divide-y-0">
+        <div className="p-[var(--panel-pad)]">
           <div className="mb-3 flex items-center justify-between">
             <span className="text-xs font-semibold text-c9">{game.blueTeamId} (Blue)</span>
             <span className="text-[11px] text-ink-muted tabular-nums">
@@ -191,18 +192,29 @@ export function DraftBoard({
           </div>
 
           <div className="mb-3 flex flex-wrap gap-1.5">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <span
-                key={`bb-${i}`}
-                className={`rounded border px-2 py-1 text-[11px] tabular-nums ${
-                  game.blueBans[i]
-                    ? "border-c9/30 bg-elevated text-ink-muted line-through"
-                    : "border-dashed border-line text-ink-subtle"
-                }`}
-              >
-                {game.blueBans[i] ? champLabel(game.blueBans[i]) : `Ban ${i + 1}`}
-              </span>
-            ))}
+            {Array.from({ length: 5 }).map((_, i) => {
+              const isActiveBan =
+                nextStep?.side === "BLUE" &&
+                nextStep.action === "BAN" &&
+                nextStep.slot === i + 1;
+              return (
+                <span
+                  key={`bb-${i}`}
+                  aria-current={isActiveBan ? "step" : undefined}
+                  data-active-slot={isActiveBan ? "true" : undefined}
+                  className={`rounded border px-2 py-1 text-[11px] tabular-nums ${
+                    isActiveBan
+                      ? "border-c9 bg-c9/15 font-semibold text-c9"
+                      : game.blueBans[i]
+                        ? "border-c9/30 bg-elevated text-ink-muted line-through"
+                        : "border-dashed border-line-strong text-ink-subtle"
+                  }`}
+                >
+                  {game.blueBans[i] ? champLabel(game.blueBans[i]) : `Ban ${i + 1}`}
+                  {isActiveBan ? <span className="sr-only"> (active step)</span> : null}
+                </span>
+              );
+            })}
           </div>
 
           <ol className="space-y-1.5">
@@ -215,18 +227,23 @@ export function DraftBoard({
               return (
                 <li
                   key={`bp-${i}`}
+                  aria-current={isActive ? "step" : undefined}
+                  data-active-slot={isActive ? "true" : undefined}
                   className={`flex items-center justify-between rounded border px-3 py-2 text-xs transition-colors ${
                     isActive
-                      ? "border-c9 bg-c9/12 text-ink"
+                      ? "border-c9 bg-c9/15 text-ink"
                       : pick
                         ? "border-line bg-elevated text-ink"
-                        : "border-line/60 bg-canvas/60 text-ink-subtle"
+                        : "border-line/70 bg-canvas/60 text-ink-subtle"
                   }`}
                 >
                   <span className="font-mono text-[11px] text-ink-subtle tabular-nums">
                     B{i + 1}
                   </span>
-                  <span className="font-medium">{pick ? champLabel(pick) : "Open slot"}</span>
+                  <span className="font-medium">
+                    {pick ? champLabel(pick) : "Open slot"}
+                    {isActive ? <span className="sr-only"> (active step)</span> : null}
+                  </span>
                 </li>
               );
             })}
@@ -239,14 +256,16 @@ export function DraftBoard({
                 return (
                   <span
                     key={`br-${r}`}
-                    aria-label={`${game.blueTeamId} ${r} ${filled ? "filled" : "open"}`}
                     className={`rounded border px-1.5 py-0.5 font-medium ${
                       filled
                         ? "border-c9/50 bg-c9/20 text-c9"
-                        : "border-dashed border-line bg-canvas text-ink-subtle"
+                        : "border-dashed border-line-strong bg-canvas text-ink-subtle"
                     }`}
                   >
                     {r}
+                    <span className="sr-only">
+                      {` ${game.blueTeamId} ${filled ? "filled" : "open"}`}
+                    </span>
                   </span>
                 );
               })}
@@ -259,7 +278,7 @@ export function DraftBoard({
           </div>
         </div>
 
-        <div className="flex flex-col items-center justify-center gap-3 bg-canvas/50 p-4 text-center">
+        <div className="flex flex-col items-center justify-center gap-3 bg-canvas/50 p-[var(--panel-pad)] text-center">
           {series.completed ? (
             <>
               <Trophy className="h-6 w-6 text-positive" aria-hidden="true" />
@@ -283,14 +302,14 @@ export function DraftBoard({
                 <button
                   type="button"
                   onClick={() => onCompleteGame(game.blueTeamId)}
-                  className="w-full rounded bg-c9 px-3 py-2 text-xs font-semibold text-[#04131D] hover:bg-[#33C1F5]"
+                  className="ds-btn ds-btn-primary w-full"
                 >
                   {game.blueTeamId} Wins Game {game.gameNumber}
                 </button>
                 <button
                   type="button"
                   onClick={() => onCompleteGame(game.redTeamId)}
-                  className="w-full rounded bg-red-side px-3 py-2 text-xs font-semibold text-white hover:bg-[#FB7185]"
+                  className="ds-btn ds-btn-danger w-full"
                 >
                   {game.redTeamId} Wins Game {game.gameNumber}
                 </button>
@@ -301,8 +320,8 @@ export function DraftBoard({
               <span
                 className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${
                   nextStep.side === "BLUE"
-                    ? "border-c9/50 bg-c9/12 text-c9"
-                    : "border-red-side/50 bg-red-side/12 text-red-side"
+                    ? "border-c9/50 bg-c9/15 text-c9"
+                    : "border-red-side/50 bg-red-side/15 text-red-side"
                 }`}
               >
                 {nextStep.side} · {nextStep.action} {nextStep.slot}
@@ -318,7 +337,7 @@ export function DraftBoard({
           ) : null}
         </div>
 
-        <div className="p-4">
+        <div className="p-[var(--panel-pad)]">
           <div className="mb-3 flex items-center justify-between">
             <span className="text-[11px] text-ink-muted tabular-nums">
               {game.redPicks.length}/5 Picks
@@ -327,18 +346,29 @@ export function DraftBoard({
           </div>
 
           <div className="mb-3 flex flex-wrap justify-end gap-1.5">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <span
-                key={`rb-${i}`}
-                className={`rounded border px-2 py-1 text-[11px] tabular-nums ${
-                  game.redBans[i]
-                    ? "border-red-side/30 bg-elevated text-ink-muted line-through"
-                    : "border-dashed border-line text-ink-subtle"
-                }`}
-              >
-                {game.redBans[i] ? champLabel(game.redBans[i]) : `Ban ${i + 1}`}
-              </span>
-            ))}
+            {Array.from({ length: 5 }).map((_, i) => {
+              const isActiveBan =
+                nextStep?.side === "RED" &&
+                nextStep.action === "BAN" &&
+                nextStep.slot === i + 1;
+              return (
+                <span
+                  key={`rb-${i}`}
+                  aria-current={isActiveBan ? "step" : undefined}
+                  data-active-slot={isActiveBan ? "true" : undefined}
+                  className={`rounded border px-2 py-1 text-[11px] tabular-nums ${
+                    isActiveBan
+                      ? "border-red-side bg-red-side/15 font-semibold text-red-side"
+                      : game.redBans[i]
+                        ? "border-red-side/30 bg-elevated text-ink-muted line-through"
+                        : "border-dashed border-line-strong text-ink-subtle"
+                  }`}
+                >
+                  {game.redBans[i] ? champLabel(game.redBans[i]) : `Ban ${i + 1}`}
+                  {isActiveBan ? <span className="sr-only"> (active step)</span> : null}
+                </span>
+              );
+            })}
           </div>
 
           <ol className="space-y-1.5">
@@ -351,15 +381,20 @@ export function DraftBoard({
               return (
                 <li
                   key={`rp-${i}`}
+                  aria-current={isActive ? "step" : undefined}
+                  data-active-slot={isActive ? "true" : undefined}
                   className={`flex items-center justify-between rounded border px-3 py-2 text-xs transition-colors ${
                     isActive
-                      ? "border-red-side bg-red-side/12 text-ink"
+                      ? "border-red-side bg-red-side/15 text-ink"
                       : pick
                         ? "border-line bg-elevated text-ink"
-                        : "border-line/60 bg-canvas/60 text-ink-subtle"
+                        : "border-line/70 bg-canvas/60 text-ink-subtle"
                   }`}
                 >
-                  <span className="font-medium">{pick ? champLabel(pick) : "Open slot"}</span>
+                  <span className="font-medium">
+                    {pick ? champLabel(pick) : "Open slot"}
+                    {isActive ? <span className="sr-only"> (active step)</span> : null}
+                  </span>
                   <span className="font-mono text-[11px] text-ink-subtle tabular-nums">
                     R{i + 1}
                   </span>
@@ -382,49 +417,22 @@ export function DraftBoard({
                 return (
                   <span
                     key={`rr-${r}`}
-                    aria-label={`${game.redTeamId} ${r} ${filled ? "filled" : "open"}`}
                     className={`rounded border px-1.5 py-0.5 font-medium ${
                       filled
                         ? "border-red-side/50 bg-red-side/20 text-red-side"
-                        : "border-dashed border-line bg-canvas text-ink-subtle"
+                        : "border-dashed border-line-strong bg-canvas text-ink-subtle"
                     }`}
                   >
                     {r}
+                    <span className="sr-only">
+                      {` ${game.redTeamId} ${filled ? "filled" : "open"}`}
+                    </span>
                   </span>
                 );
               })}
             </div>
           </div>
         </div>
-      </div>
-
-      <div className="flex items-center gap-1 overflow-x-auto border-t border-line bg-canvas/60 px-4 py-2">
-        {Array.from({ length: 20 }).map((_, idx) => {
-          const done = idx < game.actions.length;
-          const active = idx === game.actions.length && !series.completed;
-          const action = game.actions[idx];
-          return (
-            <span
-              key={`step-${idx}`}
-              title={
-                action
-                  ? `Step ${idx + 1}: ${action.side} ${action.action} ${champLabel(action.championId)}`
-                  : `Step ${idx + 1}`
-              }
-              className={`h-1.5 min-w-[14px] flex-1 rounded-full transition-colors ${
-                active
-                  ? nextStep?.side === "BLUE"
-                    ? "bg-c9"
-                    : "bg-red-side"
-                  : done
-                    ? action?.side === "BLUE"
-                      ? "bg-c9/55"
-                      : "bg-red-side/55"
-                    : "bg-elevated"
-              }`}
-            />
-          );
-        })}
       </div>
     </section>
   );

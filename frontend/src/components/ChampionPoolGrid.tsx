@@ -47,7 +47,7 @@ export function ChampionPoolGrid({ series, onSelectChampion }: ChampionPoolGridP
   return (
     <section
       aria-label="Champion pool selector"
-      className="rounded-lg border border-line bg-panel"
+      className="ds-panel @container"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -57,9 +57,12 @@ export function ChampionPoolGrid({ series, onSelectChampion }: ChampionPoolGridP
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-subtle" aria-hidden="true" />
+        <div className="flex w-full flex-wrap items-center gap-2 @xl:w-auto" data-print="hide">
+          <div className="relative w-full sm:w-48">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle"
+              aria-hidden="true"
+            />
             <input
               id="champion-search"
               type="search"
@@ -67,17 +70,22 @@ export function ChampionPoolGrid({ series, onSelectChampion }: ChampionPoolGridP
               placeholder="Search champion (/)..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-44 rounded border border-line bg-canvas py-1.5 pl-8 pr-2.5 text-xs text-ink placeholder:text-ink-subtle focus:border-c9"
+              className="ds-control w-full pl-8 pr-2.5 placeholder:text-ink-subtle"
             />
           </div>
 
-          <div className="inline-flex rounded border border-line bg-canvas p-0.5">
+          <div
+            role="group"
+            aria-label="Filter champions by role"
+            className="inline-flex flex-wrap rounded border border-line-strong bg-canvas p-0.5"
+          >
             {ROLES.map((r) => (
               <button
                 key={r}
                 type="button"
+                aria-pressed={roleFilter === r}
                 onClick={() => setRoleFilter(r)}
-                className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                className={`inline-flex min-h-[var(--control-min-h)] min-w-[var(--control-min-h)] items-center justify-center rounded px-2 text-[11px] font-medium transition-colors ${
                   roleFilter === r
                     ? "bg-elevated text-ink"
                     : "text-ink-muted hover:text-ink"
@@ -88,12 +96,12 @@ export function ChampionPoolGrid({ series, onSelectChampion }: ChampionPoolGridP
             ))}
           </div>
 
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-ink-muted">
+          <label className="inline-flex min-h-[var(--control-min-h)] cursor-pointer items-center gap-1.5 text-xs text-ink-muted">
             <input
               type="checkbox"
               checked={hideLocked}
               onChange={(e) => setHideLocked(e.target.checked)}
-              className="rounded border-line bg-canvas accent-c9"
+              className="h-4 w-4 rounded border-line-strong bg-canvas accent-c9-action"
             />
             Hide locked
           </label>
@@ -105,25 +113,35 @@ export function ChampionPoolGrid({ series, onSelectChampion }: ChampionPoolGridP
           No champions match this filter. Clear the search box or disable &ldquo;Hide locked&rdquo;.
         </div>
       ) : (
-        <div className="grid max-h-[320px] grid-cols-2 gap-1.5 overflow-y-auto p-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="grid max-h-[340px] grid-cols-2 gap-1.5 overflow-y-auto p-3 @md:grid-cols-3 @2xl:grid-cols-5">
           {filtered.map((champ) => {
             const lockedGame = lockoutMap.get(champ.championId);
             const isBanned = bannedSet.has(champ.championId);
             const isPicked = pickedSet.has(champ.championId);
             const unavailable = lockedGame !== undefined || isBanned || isPicked;
+            const ariaLabel = unavailable
+              ? `${champ.displayName} ${champ.role} — ${
+                  lockedGame !== undefined
+                    ? `Fearless-locked in Game ${lockedGame}`
+                    : isBanned
+                      ? "Banned this game"
+                      : "Picked this game"
+                }`
+              : undefined;
 
             return (
               <button
                 key={champ.championId}
                 type="button"
+                aria-label={ariaLabel}
                 onClick={() => onSelectChampion(champ.championId)}
-                className={`flex items-center justify-between gap-2 rounded border px-2.5 py-2 text-left text-xs transition-colors ${
+                className={`flex min-h-[max(44px,var(--control-min-h))] items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left text-xs transition-colors ${
                   lockedGame !== undefined
-                    ? "border-warn/30 bg-warn/8 text-ink-muted hover:border-warn/60"
+                    ? "border-warn/35 bg-warn/10 text-ink-muted hover:border-warn/65"
                     : isBanned
-                      ? "border-red-side/25 bg-canvas/70 text-ink-subtle line-through hover:border-red-side/50"
+                      ? "border-red-side/30 bg-canvas/70 text-ink-subtle hover:border-red-side/55"
                       : isPicked
-                        ? "border-c9/30 bg-c9/8 text-ink-muted hover:border-c9/60"
+                        ? "border-c9/35 bg-c9/10 text-ink-muted hover:border-c9/65"
                         : "border-line bg-elevated/70 text-ink hover:border-c9 hover:bg-elevated"
                 }`}
                 title={
@@ -137,11 +155,13 @@ export function ChampionPoolGrid({ series, onSelectChampion }: ChampionPoolGridP
                 }
               >
                 <div className="min-w-0">
-                  <div className="truncate font-medium">{champ.displayName}</div>
+                  <div className={`truncate font-medium ${isBanned ? "line-through" : ""}`}>
+                    {champ.displayName}
+                  </div>
                   <div className="text-[10px] text-ink-subtle">{champ.role}</div>
                 </div>
                 {unavailable ? (
-                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-canvas/80 px-1 py-0.5 text-[10px] font-medium tabular-nums text-warn">
+                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-canvas/85 px-1 py-0.5 text-[10px] font-medium tabular-nums text-warn">
                     {lockedGame !== undefined ? (
                       <>
                         <Lock className="h-2.5 w-2.5" aria-hidden="true" />

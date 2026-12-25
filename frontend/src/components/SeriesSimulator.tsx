@@ -1,4 +1,5 @@
 import { Activity, RefreshCw } from "lucide-react";
+import { memo, useMemo } from "react";
 import {
   Bar,
   BarChart,
@@ -9,6 +10,7 @@ import {
   YAxis,
 } from "recharts";
 import type { SimulateResponse } from "../api/types.ts";
+import { useThemePalette } from "../store/uiStore.ts";
 
 interface SeriesSimulatorProps {
   data: SimulateResponse | null;
@@ -16,18 +18,28 @@ interface SeriesSimulatorProps {
   onRerun: () => void;
 }
 
-export function SeriesSimulator({ data, loading, onRerun }: SeriesSimulatorProps) {
-  const distData = data
-    ? Object.entries(data.scoreDistribution).map(([score, prob]) => ({
-        score,
-        pct: Math.round(prob * 1000) / 10,
-      }))
-    : [];
+export const SeriesSimulator = memo(function SeriesSimulator({
+  data,
+  loading,
+  onRerun,
+}: SeriesSimulatorProps) {
+  const palette = useThemePalette();
+
+  const distData = useMemo(
+    () =>
+      data
+        ? Object.entries(data.scoreDistribution).map(([score, prob]) => ({
+            score,
+            pct: Math.round(prob * 1000) / 10,
+          }))
+        : [],
+    [data],
+  );
 
   return (
     <section
       aria-label="Bo5 series simulation"
-      className="rounded-lg border border-line bg-panel"
+      className="ds-panel cv-auto @container"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
         <div className="flex items-center gap-2">
@@ -38,7 +50,8 @@ export function SeriesSimulator({ data, loading, onRerun }: SeriesSimulatorProps
           type="button"
           onClick={onRerun}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded border border-line bg-elevated px-2.5 py-1 text-xs font-medium text-ink hover:border-c9/60 disabled:opacity-50"
+          data-print="hide"
+          className="ds-btn ds-btn-subtle"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
           Re-simulate
@@ -46,7 +59,7 @@ export function SeriesSimulator({ data, loading, onRerun }: SeriesSimulatorProps
       </div>
 
       {!data ? (
-        <div className="p-4">
+        <div className="p-4" aria-busy="true" aria-label="Loading series simulation">
           <div className="h-40 animate-pulse rounded bg-elevated" />
         </div>
       ) : (
@@ -73,51 +86,71 @@ export function SeriesSimulator({ data, loading, onRerun }: SeriesSimulatorProps
             </span>
           </div>
 
-          <div className="h-36 w-full">
+          <div
+            role="group"
+            aria-label={`Bo5 score distribution for ${data.teamAId} vs ${data.teamBId} across ${data.iterations} simulated series: ${distData
+              .map((d) => `${d.score} ${d.pct}%`)
+              .join(", ")}`}
+            className="h-36 w-full"
+          >
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={distData} margin={{ top: 4, right: 8, left: -24, bottom: 0 }}>
-                <CartesianGrid stroke="#24324A" strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="score" tick={{ fill: "#93A4BD", fontSize: 11 }} />
-                <YAxis tick={{ fill: "#93A4BD", fontSize: 10 }} unit="%" />
+                <CartesianGrid stroke={palette.chartGrid} strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="score" tick={{ fill: palette.chartAxis, fontSize: 11 }} />
+                <YAxis tick={{ fill: palette.chartAxis, fontSize: 10 }} unit="%" />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: "#111827",
-                    border: "1px solid #24324A",
+                    backgroundColor: palette.panel,
+                    border: `1px solid ${palette.lineStrong}`,
                     borderRadius: "6px",
                     fontSize: "12px",
-                    color: "#E6EDF7",
+                    color: palette.ink,
                   }}
                 />
-                <Bar dataKey="pct" name="Probability %" fill="#00AEEF" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="pct" name="Probability %" fill={palette.c9} radius={[3, 3, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
 
           <div className="space-y-2 border-t border-line pt-3">
             <h3 className="text-xs font-semibold text-ink">Fearless Role Pool Stress</h3>
-            {data.roleStress.map((rs) => (
-              <div key={rs.role} className="grid grid-cols-[44px_1fr_76px] items-center gap-2 text-xs tabular-nums">
-                <span className="font-medium text-ink-muted">{rs.role}</span>
-                <div className="h-2 overflow-hidden rounded-full bg-elevated">
+            {data.roleStress.map((rs) => {
+              const rounded = Math.round(rs.stressPct);
+              const barColor =
+                rs.stressPct >= 50
+                  ? "bg-red-action"
+                  : rs.stressPct >= 30
+                    ? "bg-warn"
+                    : "bg-c9-action";
+              return (
+                <div
+                  key={rs.role}
+                  className="grid grid-cols-[44px_1fr_82px] items-center gap-2 text-xs tabular-nums"
+                >
+                  <span className="font-medium text-ink-muted">{rs.role}</span>
                   <div
-                    className={`h-full transition-[width] duration-200 ${
-                      rs.stressPct >= 50
-                        ? "bg-red-side"
-                        : rs.stressPct >= 30
-                          ? "bg-warn"
-                          : "bg-c9"
-                    }`}
-                    style={{ width: `${Math.min(100, rs.stressPct)}%` }}
-                  />
+                    role="progressbar"
+                    aria-label={`${rs.role} Fearless pool stress`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={rounded}
+                    aria-valuetext={`${rs.remainingViable} champions remaining, ${rounded}% stressed`}
+                    className="h-2.5 overflow-hidden rounded-full bg-elevated"
+                  >
+                    <div
+                      className={`h-full transition-[width] duration-200 ${barColor}`}
+                      style={{ width: `${Math.min(100, rs.stressPct)}%` }}
+                    />
+                  </div>
+                  <span className="text-right text-[11px] text-ink-muted">
+                    {rs.remainingViable} left ({rs.stressPct.toFixed(0)}%)
+                  </span>
                 </div>
-                <span className="text-right text-[11px] text-ink-muted">
-                  {rs.remainingViable} left ({rs.stressPct.toFixed(0)}%)
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
     </section>
   );
-}
+});

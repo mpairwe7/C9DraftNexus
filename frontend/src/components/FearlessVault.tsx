@@ -1,5 +1,6 @@
 import type { DraftSeriesState } from "@c9/draft-engine";
 import { Lock } from "lucide-react";
+import { memo, useMemo } from "react";
 import { DEMO_SNAPSHOT } from "../api/demoSnapshot.ts";
 
 const CHAMP_NAMES = new Map(
@@ -13,25 +14,30 @@ interface FearlessVaultProps {
   series: DraftSeriesState;
 }
 
-export function FearlessVault({ series }: FearlessVaultProps) {
-  const byGame = new Map<number, typeof series.fearlessLockouts>();
-  for (const entry of series.fearlessLockouts) {
-    const existing = byGame.get(entry.gameNumber) ?? [];
-    byGame.set(entry.gameNumber, [...existing, entry]);
-  }
-  const gameNumbers = [...byGame.keys()].sort((a, b) => a - b);
+export const FearlessVault = memo(function FearlessVault({ series }: FearlessVaultProps) {
+  const { byGame, gameNumbers } = useMemo(() => {
+    const grouped = new Map<number, typeof series.fearlessLockouts>();
+    for (const entry of series.fearlessLockouts) {
+      const existing = grouped.get(entry.gameNumber) ?? [];
+      grouped.set(entry.gameNumber, [...existing, entry]);
+    }
+    return {
+      byGame: grouped,
+      gameNumbers: [...grouped.keys()].sort((a, b) => a - b),
+    };
+  }, [series.fearlessLockouts]);
 
   return (
     <section
       aria-label="Fearless lockout vault"
-      className="rounded-lg border border-line bg-panel"
+      className="ds-panel"
     >
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <div className="flex items-center gap-2">
           <Lock className="h-4 w-4 text-warn" aria-hidden="true" />
           <h2 className="text-sm font-semibold text-ink">Fearless Lockout Vault</h2>
         </div>
-        <span className="tabular-nums rounded border border-warn/40 bg-warn/10 px-2 py-0.5 text-[11px] font-medium text-warn">
+        <span className="tabular-nums rounded border border-warn/45 bg-warn/12 px-2 py-0.5 text-[11px] font-medium text-warn">
           {series.fearlessLockouts.length} / {series.championPool.length} locked
         </span>
       </div>
@@ -58,8 +64,8 @@ export function FearlessVault({ series }: FearlessVaultProps) {
                       key={`${gNum}-${entry.championId}`}
                       className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] ${
                         entry.pickedByTeamId === series.teamAId
-                          ? "border-c9/35 bg-c9/10 text-ink"
-                          : "border-red-side/35 bg-red-side/10 text-ink"
+                          ? "border-c9/40 bg-c9/12 text-ink"
+                          : "border-red-side/40 bg-red-side/12 text-ink"
                       }`}
                     >
                       <span className="font-medium">
@@ -78,4 +84,4 @@ export function FearlessVault({ series }: FearlessVaultProps) {
       )}
     </section>
   );
-}
+});

@@ -1,6 +1,6 @@
 import { getCurrentGame, type DraftSeriesState } from "@c9/draft-engine";
 import { TrendingUp } from "lucide-react";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import {
   Area,
   AreaChart,
@@ -12,6 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import { DEMO_SNAPSHOT, estimateBlueWinProbFromPicks } from "../api/demoSnapshot.ts";
+import { useThemePalette } from "../store/uiStore.ts";
 
 const CHAMP_NAMES = new Map(
   DEMO_SNAPSHOT.championCatalog.map((c) => [c.championId, c.displayName]),
@@ -22,7 +23,11 @@ interface DraftMomentumChartProps {
   opponentId: string;
 }
 
-export function DraftMomentumChart({ series, opponentId }: DraftMomentumChartProps) {
+export const DraftMomentumChart = memo(function DraftMomentumChart({
+  series,
+  opponentId,
+}: DraftMomentumChartProps) {
+  const palette = useThemePalette();
   const game = getCurrentGame(series);
 
   const points = useMemo(() => {
@@ -53,11 +58,12 @@ export function DraftMomentumChart({ series, opponentId }: DraftMomentumChartPro
   const currentPct = points[points.length - 1]?.bluePct ?? 50;
   const startPct = points[0]?.bluePct ?? 50;
   const swing = Math.round((currentPct - startPct) * 10) / 10;
+  const swingLabel = swing >= 0 ? `+${swing.toFixed(1)}%` : `${swing.toFixed(1)}%`;
 
   return (
     <section
       aria-label="Draft momentum timeline"
-      className="rounded-lg border border-line bg-panel"
+      className="ds-panel"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
         <div className="flex items-center gap-2">
@@ -70,7 +76,7 @@ export function DraftMomentumChart({ series, opponentId }: DraftMomentumChartPro
           <span>
             {game.blueTeamId} Swing{" "}
             <strong className={swing >= 0 ? "text-positive" : "text-red-side"}>
-              {swing >= 0 ? `+${swing.toFixed(1)}%` : `${swing.toFixed(1)}%`}
+              {swingLabel}
             </strong>
           </span>
           <span className="rounded border border-line bg-elevated px-1.5 py-0.5">
@@ -79,20 +85,24 @@ export function DraftMomentumChart({ series, opponentId }: DraftMomentumChartPro
         </div>
       </div>
 
-      <div className="h-32 w-full px-3 py-2">
+      <div
+        role="group"
+        aria-label={`${game.blueTeamId} Blue win probability curve from ${startPct.toFixed(1)}% at draft start to ${currentPct.toFixed(1)}% (${swingLabel} swing across ${game.actions.length} steps)`}
+        className="h-32 w-full px-3 py-2"
+      >
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={points} margin={{ top: 6, right: 8, left: -24, bottom: 0 }}>
-            <CartesianGrid stroke="#24324A" strokeDasharray="3 3" vertical={false} />
-            <XAxis dataKey="step" tick={{ fill: "#93A4BD", fontSize: 10 }} />
-            <YAxis domain={[5, 95]} tick={{ fill: "#93A4BD", fontSize: 10 }} unit="%" />
-            <ReferenceLine y={50} stroke="#475569" strokeDasharray="4 4" />
+            <CartesianGrid stroke={palette.chartGrid} strokeDasharray="3 3" vertical={false} />
+            <XAxis dataKey="step" tick={{ fill: palette.chartAxis, fontSize: 10 }} />
+            <YAxis domain={[5, 95]} tick={{ fill: palette.chartAxis, fontSize: 10 }} unit="%" />
+            <ReferenceLine y={50} stroke={palette.chartRef} strokeDasharray="4 4" />
             <Tooltip
               contentStyle={{
-                backgroundColor: "#111827",
-                border: "1px solid #24324A",
+                backgroundColor: palette.panel,
+                border: `1px solid ${palette.lineStrong}`,
                 borderRadius: "6px",
                 fontSize: "12px",
-                color: "#E6EDF7",
+                color: palette.ink,
               }}
               formatter={(value: unknown) => [
                 value !== undefined && value !== null ? `${String(value)}%` : "—",
@@ -105,9 +115,9 @@ export function DraftMomentumChart({ series, opponentId }: DraftMomentumChartPro
             <Area
               type="monotone"
               dataKey="bluePct"
-              stroke="#00AEEF"
+              stroke={palette.c9}
               strokeWidth={2}
-              fill="#00AEEF"
+              fill={palette.c9}
               fillOpacity={0.14}
               isAnimationActive={false}
             />
@@ -116,4 +126,4 @@ export function DraftMomentumChart({ series, opponentId }: DraftMomentumChartPro
       </div>
     </section>
   );
-}
+});

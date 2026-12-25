@@ -1,4 +1,4 @@
-import { AlertTriangle, RotateCcw } from "lucide-react";
+import { AlertTriangle, RotateCcw, Trash2 } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
 interface ErrorBoundaryProps {
@@ -8,6 +8,22 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
+}
+
+function clearSavedPreferences() {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith("c9-dn-")) keys.push(k);
+    }
+    for (const k of keys) {
+      window.localStorage.removeItem(k);
+    }
+  } catch (err) {
+    console.warn("Unable to clear saved preferences:", err);
+  }
+  window.location.reload();
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
@@ -24,24 +40,34 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render() {
     if (!this.state.hasError) return this.props.children;
     return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas px-4 text-ink">
+      <div className="flex min-h-dvh items-center justify-center bg-canvas px-4 text-ink">
         <div
           role="alert"
-          className="w-full max-w-md rounded-lg border border-red-side/40 bg-panel p-6"
+          className="ds-panel w-full max-w-md border-red-side/45 p-6"
         >
           <div className="mb-3 flex items-center gap-2 text-red-side">
             <AlertTriangle className="h-5 w-5" aria-hidden="true" />
             <h1 className="text-base font-semibold text-ink">Interface Recovery</h1>
           </div>
           <p className="mb-4 text-xs text-ink-muted">{this.state.message}</p>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-c9 px-3 py-1.5 text-xs font-semibold text-[#04131D] hover:bg-[#33C1F5]"
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            Reload Workstation
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="ds-btn ds-btn-primary"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Reload Workstation
+            </button>
+            <button
+              type="button"
+              onClick={clearSavedPreferences}
+              className="ds-btn ds-btn-subtle"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Clear Preferences &amp; Reload
+            </button>
+          </div>
         </div>
       </div>
     );

@@ -3,9 +3,9 @@ import { useState } from "react";
 import type { ConfidenceTier, RecommendResponse } from "../api/types.ts";
 
 function tierBadgeClass(tier: ConfidenceTier): string {
-  if (tier === "high") return "border-positive/40 bg-positive/10 text-positive";
-  if (tier === "medium") return "border-c9/40 bg-c9/10 text-c9";
-  return "border-warn/40 bg-warn/10 text-warn";
+  if (tier === "high") return "border-positive/45 bg-positive/12 text-positive";
+  if (tier === "medium") return "border-c9/45 bg-c9/12 text-c9";
+  return "border-warn/45 bg-warn/12 text-warn";
 }
 
 interface RecommendationsPanelProps {
@@ -20,7 +20,7 @@ export function RecommendationsPanel({ data, loading, onApply }: Recommendations
   return (
     <section
       aria-label="Evidence-first recommendations"
-      className="rounded-lg border border-line bg-panel"
+      className="ds-panel @container"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
         <div className="flex items-center gap-2">
@@ -40,7 +40,7 @@ export function RecommendationsPanel({ data, loading, onApply }: Recommendations
       </div>
 
       {loading && !data ? (
-        <div className="space-y-2 p-4">
+        <div className="space-y-2 p-4" aria-busy="true" aria-label="Loading recommendations">
           {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="h-14 animate-pulse rounded bg-elevated" />
           ))}
@@ -53,6 +53,7 @@ export function RecommendationsPanel({ data, loading, onApply }: Recommendations
         <ul className="divide-y divide-line">
           {data.recommendations.map((item) => {
             const expanded = expandedId === item.championId;
+            const evidenceId = `rec-evidence-${item.championId}`;
             return (
               <li key={item.championId} className="px-4 py-3">
                 <div className="flex items-start justify-between gap-3">
@@ -93,22 +94,23 @@ export function RecommendationsPanel({ data, loading, onApply }: Recommendations
                     <p className="mt-1 text-xs text-ink-subtle">{item.rationale}</p>
                   </div>
 
-                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                  <div className="flex shrink-0 flex-col items-end gap-1.5" data-print="hide">
                     <button
                       type="button"
+                      aria-label={`${item.action === "BAN" ? "Ban" : "Pick"} ${item.displayName}`}
                       onClick={() => onApply(item.championId)}
-                      className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors ${
-                        item.action === "BAN"
-                          ? "bg-red-side text-white hover:bg-[#FB7185]"
-                          : "bg-c9 text-[#04131D] hover:bg-[#33C1F5]"
+                      className={`ds-btn px-3 ${
+                        item.action === "BAN" ? "ds-btn-danger" : "ds-btn-primary"
                       }`}
                     >
                       {item.action === "BAN" ? "Ban" : "Pick"}
                     </button>
                     <button
                       type="button"
+                      aria-expanded={expanded}
+                      aria-controls={evidenceId}
                       onClick={() => setExpandedId(expanded ? null : item.championId)}
-                      className="inline-flex items-center gap-1 text-[11px] text-ink-muted hover:text-ink"
+                      className="inline-flex min-h-[max(28px,var(--control-min-h))] items-center gap-1 rounded px-1.5 text-[11px] text-ink-muted hover:bg-elevated hover:text-ink"
                     >
                       Evidence
                       {expanded ? (
@@ -121,7 +123,10 @@ export function RecommendationsPanel({ data, loading, onApply }: Recommendations
                 </div>
 
                 {expanded ? (
-                  <div className="mt-2.5 grid grid-cols-2 gap-2 rounded border border-line bg-canvas/70 p-2.5 text-[11px] text-ink-muted tabular-nums sm:grid-cols-4">
+                  <div
+                    id={evidenceId}
+                    className="mt-2.5 grid grid-cols-2 gap-2 rounded border border-line bg-canvas/70 p-2.5 text-[11px] text-ink-muted tabular-nums"
+                  >
                     <div>
                       <span className="text-ink-subtle">Source: </span>
                       <span className="text-ink">{item.evidence.source}</span>
