@@ -2,6 +2,7 @@ import { applyDraftAction, createSeries, type DraftResult } from "@c9/draft-engi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as apiClient from "../api/client.ts";
 import {
   computeSnapshotRecommendations,
   DEMO_SNAPSHOT,
@@ -10,6 +11,7 @@ import {
 import { App } from "../App.tsx";
 import { ValorantScoutingView } from "../components/ValorantScoutingView.tsx";
 import { useDraftStore } from "../store/draftStore.ts";
+import { useUiStore } from "../store/uiStore.ts";
 
 function renderApp() {
   const client = new QueryClient({
@@ -27,8 +29,14 @@ describe("C9 DraftNexus UI", () => {
     window.history.replaceState({}, "", "/");
     act(() => {
       useDraftStore.getState().resetSeries("TL");
+      useDraftStore.getState().dismissRecoverySnapshot();
+      useDraftStore.getState().setActiveTitle("LOL");
+      useUiStore.getState().setTheme("dark");
+      useUiStore.getState().setDensity("comfortable");
+      useUiStore.getState().setMobilePane("all");
+      useUiStore.getState().setShortcutsOpen(false);
     });
-    useDraftStore.getState().setActiveTitle("LOL");
+    vi.restoreAllMocks();
     vi.stubGlobal(
       "fetch",
       vi.fn(() => Promise.reject(new Error("offline"))),
@@ -229,5 +237,124 @@ describe("C9 DraftNexus UI", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(useDraftStore.getState().series.games[1]?.actions.length).toBe(1);
     expect(screen.getByText(/Step 2 \/ 20/i)).toBeInTheDocument();
+  });
+
+  it("provides skip link, polite announcements, Home/End tab keys, ARIA disclosure, and progressbars", async () => {
+    renderApp();
+
+    const skip = screen.getByRole("link", { name: "Skip to main workspace" });
+    expect(skip).toHaveAttribute("href", "#main-workspace");
+    expect(document.getElementById("main-workspace")).toBeInTheDocument();
+
+    const lolTab = screen.getByRole("tab", { name: "League of Legends" });
+    fireEvent.keyDown(lolTab, { key: "End" });
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "VALORANT" })).toHaveFocus();
+    });
+    const valTab = screen.getByRole("tab", { name: "VALORANT" });
+    fireEvent.keyDown(valTab, { key: "Home" });
+    await waitFor(() => {
+      expect(lolTab).toHaveFocus();
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /^Evidence$/i }).length).toBeGreaterThan(0);
+    });
+    const evidenceBtn = screen.getAllByRole("button", { name: /^Evidence$/i })[0]!;
+    expect(evidenceBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(evidenceBtn);
+    expect(evidenceBtn).toHaveAttribute("aria-expanded", "true");
+    const controlsId = evidenceBtn.getAttribute("aria-controls");
+    expect(controlsId && document.getElementById(controlsId)).toBeTruthy();
+
+    const midBtn = screen.getByRole("button", { name: "MID" });
+    fireEvent.click(midBtn);
+    expect(midBtn).toHaveAttribute("aria-pressed", "true");
+
+    const blueSideBtn = screen.getByRole("button", { name: "BLUE Side" });
+    fireEvent.click(blueSideBtn);
+    expect(blueSideBtn).toHaveAttribute("aria-pressed", "true");
+
+    expect(screen.getAllByRole("progressbar").length).toBe(5);
+
+    fireEvent.click(screen.getByRole("button", { name: /AI Step/i }));
+    await waitFor(() => {
+      const statuses = screen.getAllByRole("status");
+      expect(statuses.some((el) => /Step 2 of 20/i.test(el.textContent ?? ""))).toBe(true);
+    });
+  });
+
+  it("supports 2-step armed Reset, 1-click Undo recovery for Reset and Auto-Fill, Display settings, and export retry", async () => {
+    renderApp();
+
+    fireEvent.click(screen.getByRole("button", { name: /Launch Instant Demo/i }));
+    expect(screen.getByText(/Game 3 of 5/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Auto-Fill Game/i }));
+    expect(screen.getByText(/Game 3 draft complete/i)).toBeInTheDocument();
+    const undoAutoFill = screen.getByRole("button", { name: /Undo Auto-Fill Game/i });
+    fireEvent.click(undoAutoFill);
+    expect(screen.getByText(/Step 3 \/ 20/i)).toBeInTheDocument();
+
+    const resetBtn = screen.getByRole("button", { name: /Reset to Game 1/i });
+    fireEvent.click(resetBtn);
+    const confirmResetBtn = screen.getByRole("button", { name: /Confirm reset to Game 1/i });
+    expect(confirmResetBtn).toBeInTheDocument();
+    fireEvent.click(confirmResetBtn);
+    expect(screen.getByText(/Game 1 of 5/i)).toBeInTheDocument();
+
+    const undoResetBtn = screen.getByRole("button", { name: /Undo Series reset/i });
+    fireEvent.click(undoResetBtn);
+    expect(screen.getByText(/Game 3 of 5/i)).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "?" });
+    expect(
+      screen.getByRole("region", { name: "Display settings and keyboard shortcuts" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stage Light" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    fireEvent.click(screen.getByRole("button", { name: "High Contrast" }));
+    expect(document.documentElement.dataset.theme).toBe("high-contrast");
+    fireEvent.click(screen.getByRole("button", { name: /compact/i }));
+    expect(document.documentElement.dataset.density).toBe("compact");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(
+      screen.queryByRole("region", { name: "Display settings and keyboard shortcuts" }),
+    ).not.toBeInTheDocument();
+
+    const exportSpy = vi
+      .spyOn(apiClient, "exportCoachBrief")
+      .mockRejectedValueOnce(new Error("disk unavailable"));
+    fireEvent.click(screen.getByRole("button", { name: /Export Brief/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("disk unavailable");
+    });
+    expect(screen.getByRole("button", { name: /Retry Export/i })).toBeInTheDocument();
+    exportSpy.mockRestore();
+
+    fireEvent.click(screen.getByRole("button", { name: /AI Step/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Launch Instant Demo/i }));
+    const undoDemo = screen.getByRole("button", { name: /Undo Instant Demo/i });
+    fireEvent.click(undoDemo);
+    expect(screen.getByText(/Step 4 \/ 20/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Launch Instant Demo/i }));
+    expect(screen.getByRole("button", { name: /Undo Instant Demo/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /AI Step/i }));
+    expect(screen.queryByRole("button", { name: /Undo Instant Demo/i })).not.toBeInTheDocument();
+
+    Object.defineProperty(navigator, "clipboard", {
+      value: undefined,
+      configurable: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Export Brief/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Copy Markdown/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Copy Markdown/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/Clipboard API is unavailable/i);
+    });
+    expect(screen.queryByRole("button", { name: /^Copied$/i })).not.toBeInTheDocument();
   });
 });

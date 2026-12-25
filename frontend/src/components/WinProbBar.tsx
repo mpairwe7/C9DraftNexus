@@ -58,13 +58,14 @@ export function WinProbBar({ blueTeamId, redTeamId, winProb, loading }: WinProbB
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={bluePct}
+        aria-valuetext={`${blueTeamId} ${bluePct.toFixed(1)}%, ${redTeamId} ${redPct.toFixed(1)}%`}
       >
         <div
-          className="h-full bg-c9 transition-[width] duration-200 ease-out"
+          className="h-full bg-c9-action transition-[width] duration-200 ease-out"
           style={{ width: `${bluePct}%` }}
         />
         <div
-          className="h-full bg-red-side transition-[width] duration-200 ease-out"
+          className="h-full bg-red-action transition-[width] duration-200 ease-out"
           style={{ width: `${redPct}%` }}
         />
       </div>

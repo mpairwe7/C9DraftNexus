@@ -1,6 +1,21 @@
-import { getCurrentGame, getNextStep } from "@c9/draft-engine";
-import { Check, Copy, Download, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { applyDraftAction, getCurrentGame, getNextStep } from "@c9/draft-engine";
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Download,
+  Keyboard,
+  Layers,
+  LayoutGrid,
+  Lock,
+  Radar,
+  RotateCcw,
+  Swords,
+  X,
+} from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { exportCoachBrief } from "./api/client.ts";
 import { computeSnapshotRecommendations } from "./api/demoSnapshot.ts";
 import type { ExportBriefResponse } from "./api/types.ts";
@@ -12,7 +27,7 @@ import { HeaderBar } from "./components/HeaderBar.tsx";
 import { RecommendationsPanel } from "./components/RecommendationsPanel.tsx";
 import { ScoutingMatrix } from "./components/ScoutingMatrix.tsx";
 import { SeriesSimulator } from "./components/SeriesSimulator.tsx";
-import { ValorantScoutingView } from "./components/ValorantScoutingView.tsx";
+import { THEME_LABELS, type MobilePane, type ThemeMode } from "./design/tokens.ts";
 import {
   useLolScoutingQuery,
   useRecommendationsQuery,
@@ -20,6 +35,21 @@ import {
   useValorantScoutingQuery,
 } from "./hooks/useDraftApi.ts";
 import { useDraftStore } from "./store/draftStore.ts";
+import { useUiStore } from "./store/uiStore.ts";
+
+const ValorantScoutingView = lazy(() =>
+  import("./components/ValorantScoutingView.tsx").then((m) => ({
+    default: m.ValorantScoutingView,
+  })),
+);
+
+const MOBILE_PANES: Array<{ id: MobilePane; label: string; icon: typeof Layers }> = [
+  { id: "all", label: "All", icon: Layers },
+  { id: "draft", label: "Draft", icon: Swords },
+  { id: "pool", label: "Pool", icon: LayoutGrid },
+  { id: "scouting", label: "Scout", icon: Radar },
+  { id: "vault", label: "Vault", icon: Lock },
+];
 
 function downloadTextFile(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -28,17 +58,81 @@ function downloadTextFile(filename: string, content: string, mime: string) {
   a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function LiveAnnouncer() {
+  const announcement = useDraftStore((s) => s.lastAnnouncement);
+  return (
+    <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      {announcement}
+    </div>
+  );
 }
 
 export function App() {
-  const store = useDraftStore();
+  const queryClient = useQueryClient();
+  const isFetching = useIsFetching();
+  const draft = useDraftStore(
+    useShallow((s) => ({
+      series: s.series,
+      activeTitle: s.activeTitle,
+      opponentId: s.opponentId,
+      valorantOpponentId: s.valorantOpponentId,
+      valorantMap: s.valorantMap,
+      patchWindow: s.patchWindow,
+      scoutingSide: s.scoutingSide,
+      lastError: s.lastError,
+      dataSource: s.dataSource,
+      lastLatencyMs: s.lastLatencyMs,
+      demoBanner: s.demoBanner,
+      recoverySnapshot: s.recoverySnapshot,
+      applyAction: s.applyAction,
+      applySeriesBatch: s.applySeriesBatch,
+      undo: s.undo,
+      swapSides: s.swapSides,
+      completeGame: s.completeGame,
+      loadInstantDemo: s.loadInstantDemo,
+      resetSeries: s.resetSeries,
+      restoreRecoverySnapshot: s.restoreRecoverySnapshot,
+      dismissRecoverySnapshot: s.dismissRecoverySnapshot,
+      setActiveTitle: s.setActiveTitle,
+      setOpponent: s.setOpponent,
+      setValorantOpponent: s.setValorantOpponent,
+      setValorantMap: s.setValorantMap,
+      setPatchWindow: s.setPatchWindow,
+      setScoutingSide: s.setScoutingSide,
+      setTelemetry: s.setTelemetry,
+      announce: s.announce,
+      clearError: s.clearError,
+    })),
+  );
+  const ui = useUiStore(
+    useShallow((s) => ({
+      theme: s.theme,
+      density: s.density,
+      mobilePane: s.mobilePane,
+      shortcutsOpen: s.shortcutsOpen,
+      setTheme: s.setTheme,
+      setDensity: s.setDensity,
+      setMobilePane: s.setMobilePane,
+      setShortcutsOpen: s.setShortcutsOpen,
+      toggleShortcuts: s.toggleShortcuts,
+    })),
+  );
+
   const [simSeed, setSimSeed] = useState(42);
   const [brief, setBrief] = useState<ExportBriefResponse | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
-  const isLol = store.activeTitle === "LOL";
+  const exportSeqRef = useRef(0);
+  const settingsRef = useRef<HTMLElement | null>(null);
+  const isLol = draft.activeTitle === "LOL";
+  const currentGame = getCurrentGame(draft.series);
+  const hasDraftProgress = currentGame.actions.length > 0 || draft.series.currentGameIndex > 0;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -48,6 +142,12 @@ export function App() {
       useDraftStore.getState().setActiveTitle("VALORANT");
     }
   }, []);
+
+  useEffect(() => {
+    if (ui.shortcutsOpen) {
+      settingsRef.current?.focus();
+    }
+  }, [ui.shortcutsOpen]);
 
   useEffect(() => {
     return () => {
@@ -85,32 +185,47 @@ export function App() {
       ) {
         e.preventDefault();
         document.getElementById("champion-search")?.focus();
+      } else if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey && !inField) {
+        e.preventDefault();
+        useUiStore.getState().toggleShortcuts();
       } else if (e.key === "Escape") {
         useDraftStore.getState().clearError();
+        useUiStore.getState().setShortcutsOpen(false);
         setBrief(null);
+        setExportError(null);
+        setCopyError(null);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  const recsQuery = useRecommendationsQuery(store.series, store.patchWindow, isLol);
+  const recsQuery = useRecommendationsQuery(draft.series, draft.patchWindow, isLol);
   const lolScoutQuery = useLolScoutingQuery(
-    store.opponentId,
-    store.scoutingSide,
+    draft.opponentId,
+    draft.scoutingSide,
     null,
-    store.patchWindow,
+    draft.patchWindow,
     isLol,
   );
   const valScoutQuery = useValorantScoutingQuery(
-    store.valorantOpponentId,
-    store.valorantMap,
+    draft.valorantOpponentId,
+    draft.valorantMap,
     !isLol,
   );
-  const simQuery = useSimulationQuery(store.series, store.patchWindow, simSeed, isLol);
+  const simQuery = useSimulationQuery(draft.series, draft.patchWindow, simSeed, isLol);
+
+  const handleRerunSim = useCallback(() => {
+    setSimSeed((prev) => prev + 1);
+  }, []);
+
+  const handleRetryLiveApi = useCallback(() => {
+    void queryClient.invalidateQueries();
+    useDraftStore.getState().announce("Retrying live API connection.");
+  }, [queryClient]);
 
   function handleAiStep() {
-    const state = useDraftStore.getState().series;
+    const { series: state, patchWindow } = useDraftStore.getState();
     const game = getCurrentGame(state);
     const nextStep = getNextStep(state);
     const cached = recsQuery.data?.data;
@@ -122,80 +237,282 @@ export function App() {
       cached.nextTeamId === nextStep.teamId;
     const topRec = cacheMatches
       ? cached.recommendations[0]
-      : computeSnapshotRecommendations(state, "CLOUD9", store.patchWindow, 1).recommendations[0];
+      : computeSnapshotRecommendations(state, "CLOUD9", patchWindow, 1).recommendations[0];
     if (topRec) {
       useDraftStore.getState().applyAction(topRec.championId);
     }
   }
 
   function handleAutoFillGame() {
+    const { series: initial, patchWindow } = useDraftStore.getState();
+    let nextState = initial;
+    const startActions = getCurrentGame(nextState).actions.length;
+    let stopError: string | null = null;
     for (let i = 0; i < 20; i += 1) {
-      const state = useDraftStore.getState().series;
-      const game = getCurrentGame(state);
-      if (state.completed || game.completed || game.actions.length >= 20) break;
-      const top = computeSnapshotRecommendations(state, "CLOUD9", store.patchWindow, 1)
+      const game = getCurrentGame(nextState);
+      if (nextState.completed || game.completed || game.actions.length >= 20) break;
+      const top = computeSnapshotRecommendations(nextState, "CLOUD9", patchWindow, 1)
         .recommendations[0];
       if (!top) break;
-      useDraftStore.getState().applyAction(top.championId);
+      const applied = applyDraftAction(nextState, top.championId);
+      if (!applied.ok) {
+        stopError = `${applied.error.code}: ${applied.error.message}`;
+        break;
+      }
+      nextState = applied.value;
+    }
+    if (getCurrentGame(nextState).actions.length > startActions) {
+      useDraftStore.getState().applySeriesBatch(nextState, "Auto-Fill Game");
+    }
+    if (stopError) {
+      useDraftStore.getState().announce(`Auto-Fill stopped early: ${stopError}`);
     }
   }
 
   async function handleExportBrief() {
+    const seq = exportSeqRef.current + 1;
+    exportSeqRef.current = seq;
+    const { series, patchWindow, activeTitle, valorantMap, valorantOpponentId } =
+      useDraftStore.getState();
     setExporting(true);
+    setExportError(null);
+    setCopyError(null);
     try {
       const res = await exportCoachBrief(
-        store.series,
+        series,
         "CLOUD9",
-        store.patchWindow,
-        store.activeTitle,
-        store.valorantMap,
-        store.valorantOpponentId,
+        patchWindow,
+        activeTitle,
+        valorantMap,
+        valorantOpponentId,
       );
+      if (exportSeqRef.current !== seq) return;
       setBrief(res.data);
-      store.setTelemetry(res.source, res.latencyMs);
+      draft.setTelemetry(res.source, res.latencyMs);
+    } catch (err) {
+      if (exportSeqRef.current !== seq) return;
+      setExportError(err instanceof Error ? err.message : "Failed to generate coach brief.");
     } finally {
-      setExporting(false);
+      if (exportSeqRef.current === seq) {
+        setExporting(false);
+      }
     }
   }
 
   async function handleCopyMarkdown() {
     if (!brief) return;
+    setCopyError(null);
+    if (!navigator.clipboard?.writeText) {
+      setCopied(false);
+      setCopyError("Clipboard API is unavailable in this browser context. Use Download .md instead.");
+      return;
+    }
     try {
-      await navigator.clipboard?.writeText(brief.markdown);
+      await navigator.clipboard.writeText(brief.markdown);
       setCopied(true);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
       copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600);
-    } catch {
+    } catch (err) {
       setCopied(false);
+      setCopyError(
+        err instanceof Error
+          ? `Copy failed (${err.message}). Use Download .md instead.`
+          : "Clipboard copy was denied. Use Download .md instead.",
+      );
     }
   }
 
+  function paneClass(pane: Exclude<MobilePane, "all">, baseOrder: string): string {
+    return `${baseOrder} ${ui.mobilePane === "all" || ui.mobilePane === pane ? "" : "hidden xl:block"}`;
+  }
+
   return (
-    <div className="min-h-screen bg-canvas text-ink">
+    <div className="min-h-dvh bg-canvas text-ink">
+      <a href="#main-workspace" className="skip-link">
+        Skip to main workspace
+      </a>
+
+      <LiveAnnouncer />
+
       <HeaderBar
-        activeTitle={store.activeTitle}
-        opponentId={store.opponentId}
-        valorantOpponentId={store.valorantOpponentId}
-        patchWindow={store.patchWindow}
-        dataSource={store.dataSource}
-        lastLatencyMs={store.lastLatencyMs}
-        onTitleChange={store.setActiveTitle}
-        onOpponentChange={store.setOpponent}
-        onValorantOpponentChange={store.setValorantOpponent}
-        onPatchChange={store.setPatchWindow}
-        onLaunchDemo={store.loadInstantDemo}
-        onReset={() => store.resetSeries()}
+        activeTitle={draft.activeTitle}
+        opponentId={draft.opponentId}
+        valorantOpponentId={draft.valorantOpponentId}
+        patchWindow={draft.patchWindow}
+        dataSource={draft.dataSource}
+        lastLatencyMs={draft.lastLatencyMs}
+        hasDraftProgress={hasDraftProgress}
+        retrying={isFetching > 0}
+        shortcutsOpen={ui.shortcutsOpen}
+        onTitleChange={draft.setActiveTitle}
+        onOpponentChange={draft.setOpponent}
+        onValorantOpponentChange={draft.setValorantOpponent}
+        onPatchChange={draft.setPatchWindow}
+        onLaunchDemo={draft.loadInstantDemo}
+        onReset={() => draft.resetSeries()}
         onExportBrief={handleExportBrief}
+        onRetryLiveApi={handleRetryLiveApi}
+        onToggleShortcuts={ui.toggleShortcuts}
+        onAnnounce={draft.announce}
         exporting={exporting}
       />
 
-      <main className="mx-auto max-w-[1480px] space-y-4 px-4 py-4 lg:px-6">
+      <main
+        id="main-workspace"
+        tabIndex={-1}
+        className={`mx-auto max-w-[1480px] space-y-4 px-4 py-4 lg:px-6 ${
+          isLol ? "pb-24 xl:pb-6" : "pb-6"
+        }`}
+      >
+        {ui.shortcutsOpen ? (
+          <section
+            id="display-settings-panel"
+            ref={settingsRef}
+            tabIndex={-1}
+            aria-label="Display settings and keyboard shortcuts"
+            data-print="hide"
+            className="ds-panel p-4"
+          >
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
+              <div className="flex items-center gap-2">
+                <Keyboard className="h-4 w-4 text-c9" aria-hidden="true" />
+                <h2 className="text-xs font-semibold text-ink">
+                  Display Settings &amp; Keyboard Shortcuts
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close display settings"
+                onClick={() => ui.setShortcutsOpen(false)}
+                className="ds-icon-btn"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div>
+                <div className="mb-1.5 text-[11px] font-medium text-ink-muted">Theme</div>
+                <div role="group" aria-label="Color theme" className="flex flex-wrap gap-1.5">
+                  {(["dark", "light", "high-contrast"] as ThemeMode[]).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      aria-pressed={ui.theme === t}
+                      onClick={() => ui.setTheme(t)}
+                      className={`ds-btn ${
+                        ui.theme === t ? "ds-btn-primary" : "ds-btn-subtle"
+                      }`}
+                    >
+                      {THEME_LABELS[t]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-[11px] font-medium text-ink-muted">Density</div>
+                <div role="group" aria-label="Interface density" className="flex gap-1.5">
+                  {(["comfortable", "compact"] as const).map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      aria-pressed={ui.density === d}
+                      onClick={() => ui.setDensity(d)}
+                      className={`ds-btn capitalize ${
+                        ui.density === d ? "ds-btn-primary" : "ds-btn-subtle"
+                      }`}
+                    >
+                      {d}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="text-[11px] text-ink-muted">
+                <div className="mb-1.5 font-medium">Shortcuts</div>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                  <dt className="font-mono text-ink">/</dt>
+                  <dd>Focus champion search</dd>
+                  <dt className="font-mono text-ink">Ctrl/Cmd+Z</dt>
+                  <dd>Undo last draft step</dd>
+                  <dt className="font-mono text-ink">← → Home End</dt>
+                  <dd>Switch title tabs</dd>
+                  <dt className="font-mono text-ink">? / Esc</dt>
+                  <dd>Toggle settings / dismiss</dd>
+                </dl>
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        {draft.recoverySnapshot ? (
+          <div
+            role="status"
+            data-print="hide"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn/45 bg-warn/10 px-4 py-2 text-xs text-ink"
+          >
+            <span>
+              Previous draft saved before <strong>{draft.recoverySnapshot.label}</strong>.
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={draft.restoreRecoverySnapshot}
+                className="ds-btn ds-btn-subtle"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Undo {draft.recoverySnapshot.label}
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss recovery banner"
+                onClick={draft.dismissRecoverySnapshot}
+                className="ds-icon-btn"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {exportError ? (
+          <div
+            role="alert"
+            data-print="hide"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-side/45 bg-red-side/10 px-4 py-2 text-xs text-ink"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-red-side" aria-hidden="true" />
+              <span>Coach brief export failed: {exportError}</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleExportBrief}
+                disabled={exporting}
+                className="ds-btn ds-btn-danger"
+              >
+                Retry Export
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss export error"
+                onClick={() => setExportError(null)}
+                className="ds-icon-btn"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {brief ? (
           <section
             aria-label="Exported coach brief"
-            className="rounded-lg border border-c9/40 bg-panel"
+            className="ds-panel border-c9/45"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
               <h2 className="text-xs font-semibold text-ink">
@@ -205,7 +522,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={handleCopyMarkdown}
-                  className="inline-flex items-center gap-1 rounded border border-line bg-elevated px-2.5 py-1 text-xs text-ink hover:border-c9/60"
+                  className="ds-btn ds-btn-subtle"
                 >
                   {copied ? (
                     <Check className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
@@ -217,7 +534,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => downloadTextFile(brief.filename, brief.markdown, "text/markdown")}
-                  className="inline-flex items-center gap-1 rounded bg-c9 px-2.5 py-1 text-xs font-semibold text-[#04131D] hover:bg-[#33C1F5]"
+                  className="ds-btn ds-btn-primary"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   Download .md
@@ -231,20 +548,39 @@ export function App() {
                       "application/json",
                     )
                   }
-                  className="inline-flex items-center gap-1 rounded border border-line bg-elevated px-2.5 py-1 text-xs text-ink hover:border-c9/60"
+                  className="ds-btn ds-btn-subtle"
                 >
                   Download .json
                 </button>
                 <button
                   type="button"
                   aria-label="Close brief panel"
-                  onClick={() => setBrief(null)}
-                  className="rounded p-1 text-ink-muted hover:text-ink"
+                  onClick={() => {
+                    setBrief(null);
+                    setCopyError(null);
+                  }}
+                  className="ds-icon-btn"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
             </div>
+            {copyError ? (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 border-b border-red-side/40 bg-red-side/10 px-4 py-2 text-xs text-ink"
+              >
+                <span>{copyError}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss copy error"
+                  onClick={() => setCopyError(null)}
+                  className="ds-icon-btn"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
             <pre className="max-h-56 overflow-auto p-4 font-mono text-[11px] leading-relaxed text-ink-muted">
               {brief.markdown}
             </pre>
@@ -256,60 +592,114 @@ export function App() {
             id="panel-lol"
             role="tabpanel"
             aria-labelledby="tab-lol"
-            className="grid grid-cols-1 gap-4 xl:grid-cols-12"
+            className="flex flex-col gap-4 xl:grid xl:grid-cols-12 xl:items-start"
           >
-            <div className="space-y-4 xl:col-span-8">
-              <DraftBoard
-                series={store.series}
-                winProb={recsQuery.data?.data.winProb ?? null}
-                loadingRecs={recsQuery.isLoading}
-                lastError={store.lastError}
-                demoBanner={store.demoBanner}
-                onUndo={store.undo}
-                onSwapSides={store.swapSides}
-                onCompleteGame={store.completeGame}
-                onAiStep={handleAiStep}
-                onAutoFillGame={handleAutoFillGame}
-                onDismissError={store.clearError}
-              />
-              <DraftMomentumChart series={store.series} opponentId={store.opponentId} />
-              <ChampionPoolGrid
-                series={store.series}
-                onSelectChampion={store.applyAction}
-              />
-              <ScoutingMatrix
-                data={lolScoutQuery.data?.data ?? null}
-                loading={lolScoutQuery.isLoading}
-                sideFilter={store.scoutingSide}
-                onSideChange={store.setScoutingSide}
-              />
+            <div className="contents xl:col-span-8 xl:flex xl:flex-col xl:gap-4">
+              <div className={paneClass("draft", "order-1 xl:order-none")}>
+                <DraftBoard
+                  series={draft.series}
+                  winProb={recsQuery.data?.data.winProb ?? null}
+                  loadingRecs={recsQuery.isLoading}
+                  lastError={draft.lastError}
+                  demoBanner={draft.demoBanner}
+                  onUndo={draft.undo}
+                  onSwapSides={draft.swapSides}
+                  onCompleteGame={draft.completeGame}
+                  onAiStep={handleAiStep}
+                  onAutoFillGame={handleAutoFillGame}
+                  onDismissError={draft.clearError}
+                />
+              </div>
+              <div className={paneClass("draft", "order-3 xl:order-none")}>
+                <DraftMomentumChart series={draft.series} opponentId={draft.opponentId} />
+              </div>
+              <div className={paneClass("pool", "order-4 xl:order-none")}>
+                <ChampionPoolGrid
+                  series={draft.series}
+                  onSelectChampion={draft.applyAction}
+                />
+              </div>
+              <div className={paneClass("scouting", "order-5 xl:order-none")}>
+                <ScoutingMatrix
+                  data={lolScoutQuery.data?.data ?? null}
+                  loading={lolScoutQuery.isLoading}
+                  sideFilter={draft.scoutingSide}
+                  onSideChange={draft.setScoutingSide}
+                />
+              </div>
             </div>
 
-            <div className="space-y-4 xl:col-span-4">
-              <RecommendationsPanel
-                data={recsQuery.data?.data ?? null}
-                loading={recsQuery.isLoading}
-                onApply={store.applyAction}
-              />
-              <FearlessVault series={store.series} />
-              <SeriesSimulator
-                data={simQuery.data?.data ?? null}
-                loading={simQuery.isFetching}
-                onRerun={() => setSimSeed((prev) => prev + 1)}
-              />
+            <div className="contents xl:col-span-4 xl:flex xl:flex-col xl:gap-4">
+              <div className={paneClass("draft", "order-2 xl:order-none")}>
+                <RecommendationsPanel
+                  data={recsQuery.data?.data ?? null}
+                  loading={recsQuery.isLoading}
+                  onApply={draft.applyAction}
+                />
+              </div>
+              <div className={paneClass("vault", "order-6 xl:order-none")}>
+                <FearlessVault series={draft.series} />
+              </div>
+              <div className={paneClass("vault", "order-7 xl:order-none")}>
+                <SeriesSimulator
+                  data={simQuery.data?.data ?? null}
+                  loading={simQuery.isFetching}
+                  onRerun={handleRerunSim}
+                />
+              </div>
             </div>
           </div>
         ) : (
           <div id="panel-valorant" role="tabpanel" aria-labelledby="tab-valorant">
-            <ValorantScoutingView
-              data={valScoutQuery.data?.data ?? null}
-              loading={valScoutQuery.isLoading}
-              selectedMap={store.valorantMap}
-              onMapChange={store.setValorantMap}
-            />
+            <Suspense
+              fallback={
+                <div
+                  aria-busy="true"
+                  aria-label="Loading VALORANT scouting view"
+                  className="h-72 animate-pulse rounded-lg border border-line bg-panel"
+                />
+              }
+            >
+              <ValorantScoutingView
+                data={valScoutQuery.data?.data ?? null}
+                loading={valScoutQuery.isLoading}
+                selectedMap={draft.valorantMap}
+                onMapChange={draft.setValorantMap}
+              />
+            </Suspense>
           </div>
         )}
       </main>
+
+      {isLol ? (
+        <nav
+          aria-label="Workspace sections"
+          data-print="hide"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-canvas/95 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md xl:hidden"
+        >
+          <div className="mx-auto grid max-w-lg grid-cols-5 gap-1">
+            {MOBILE_PANES.map(({ id, label, icon: Icon }) => {
+              const active = ui.mobilePane === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => ui.setMobilePane(id)}
+                  className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-md text-[11px] font-medium transition-colors ${
+                    active
+                      ? "bg-c9-action text-on-c9"
+                      : "text-ink-muted hover:bg-elevated hover:text-ink"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      ) : null}
     </div>
   );
 }

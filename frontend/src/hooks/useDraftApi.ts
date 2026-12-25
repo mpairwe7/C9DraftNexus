@@ -34,10 +34,10 @@ export function useRecommendationsQuery(series: DraftSeriesState, patchWindow: s
   });
 
   useEffect(() => {
-    if (query.data) {
+    if (enabled && query.data) {
       setTelemetry(query.data.source, query.data.latencyMs);
     }
-  }, [query.data, setTelemetry]);
+  }, [enabled, query.data, setTelemetry]);
 
   return query;
 }
@@ -59,13 +59,22 @@ export function useLolScoutingQuery(
 }
 
 export function useValorantScoutingQuery(opponentId: string, mapName: string, enabled = true) {
-  return useQuery({
+  const setTelemetry = useDraftStore((s) => s.setTelemetry);
+  const query = useQuery({
     queryKey: ["scouting", "valorant", opponentId, mapName],
     queryFn: () => fetchValorantScouting("CLOUD9", opponentId, mapName),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     enabled,
   });
+
+  useEffect(() => {
+    if (enabled && query.data) {
+      setTelemetry(query.data.source, query.data.latencyMs);
+    }
+  }, [enabled, query.data, setTelemetry]);
+
+  return query;
 }
 
 export function useSimulationQuery(series: DraftSeriesState, patchWindow: string, seed: number, enabled = true) {

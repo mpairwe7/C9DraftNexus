@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -114,12 +115,84 @@ def prove_no_raw_data_tracked() -> str:
     return "PASS: 0 raw licensed GRID archives tracked by git."
 
 
+def prove_design_system_token_parity() -> str:
+    tokens_src = (ROOT / "frontend" / "src" / "design" / "tokens.ts").read_text(encoding="utf-8")
+    css_src = (ROOT / "frontend" / "src" / "index.css").read_text(encoding="utf-8")
+    key_map = [
+        ("--color-canvas", "canvas"),
+        ("--color-panel", "panel"),
+        ("--color-elevated", "elevated"),
+        ("--color-line", "line"),
+        ("--color-line-strong", "lineStrong"),
+        ("--color-ink", "ink"),
+        ("--color-ink-muted", "inkMuted"),
+        ("--color-ink-subtle", "inkSubtle"),
+        ("--color-c9", "c9"),
+        ("--color-c9-action", "c9Action"),
+        ("--color-c9-action-hover", "c9ActionHover"),
+        ("--color-on-c9", "onC9"),
+        ("--color-red-side", "redSide"),
+        ("--color-red-action", "redAction"),
+        ("--color-red-action-hover", "redActionHover"),
+        ("--color-on-red", "onRed"),
+        ("--color-positive", "positive"),
+        ("--color-warn", "warn"),
+    ]
+    ts_blocks = {
+        "dark": r"\bdark:\s*\{([^}]+)\}",
+        "light": r"\blight:\s*\{([^}]+)\}",
+        "high-contrast": r'"high-contrast":\s*\{([^}]+)\}',
+    }
+    ts_palettes: dict[str, dict[str, str]] = {}
+    for mode, pattern in ts_blocks.items():
+        match = re.search(pattern, tokens_src)
+        assert match is not None, f"Missing TS palette block for {mode}"
+        ts_palettes[mode] = {
+            k: v.lower()
+            for k, v in re.findall(r'([a-zA-Z0-9]+):\s*"(#[0-9a-fA-F]{6})"', match.group(1))
+        }
+    css_blocks = [
+        ("@theme", "dark", r"@theme\s*\{([^}]+)\}"),
+        ("dark", "dark", r':root,\s*:root\[data-theme="dark"\]\s*\{([^}]+)\}'),
+        ("light", "light", r':root\[data-theme="light"\]\s*\{([^}]+)\}'),
+        ("high-contrast", "high-contrast", r':root\[data-theme="high-contrast"\]\s*\{([^}]+)\}'),
+    ]
+    checked = 0
+    for label, mode, pattern in css_blocks:
+        match = re.search(pattern, css_src)
+        assert match is not None, f"Missing CSS block for {label}"
+        css_vars = {
+            k: v.lower()
+            for k, v in re.findall(r"(--color-[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;", match.group(1))
+        }
+        for css_var, ts_key in key_map:
+            assert css_var in css_vars, f"Missing {css_var} in CSS block {label}"
+            assert ts_key in ts_palettes[mode], f"Missing {ts_key} in TS palette {mode}"
+            assert css_vars[css_var] == ts_palettes[mode][ts_key], (
+                f"Token drift {label} {css_var}: CSS={css_vars[css_var]} TS={ts_palettes[mode][ts_key]}"
+            )
+            checked += 1
+
+    ui_files = [
+        ROOT / "frontend" / "src" / "App.tsx",
+        *sorted((ROOT / "frontend" / "src" / "components").rglob("*.tsx")),
+    ]
+    assert len(ui_files) >= 12, f"Expected >=12 UI TSX files, found {len(ui_files)}"
+    hex_pattern = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+    for file_path in ui_files:
+        hits = hex_pattern.findall(file_path.read_text(encoding="utf-8"))
+        assert not hits, f"Hardcoded hex in {file_path}: {hits}"
+
+    return f"PASS: {checked} theme tokens synchronized across tokens.ts & index.css; 0 raw hex across {len(ui_files)} TSX files."
+
+
 def main() -> None:
     print("1. TS/Python Fearless Parity:", prove_parity())
     print("2. Zero Illegal Recommendations:", prove_zero_illegal_recommendations_full_bo5())
     print("3. Streaming ETL Idempotency:", prove_etl_idempotency_and_malformed_safety())
     print("4. Raw Data Git Guard:", prove_no_raw_data_tracked())
-    print("BLAST RADIUS PROOF: ALL 4 INVARIANTS VERIFIED.")
+    print("5. Design System Token Parity:", prove_design_system_token_parity())
+    print("BLAST RADIUS PROOF: ALL 5 INVARIANTS VERIFIED.")
 
 
 if __name__ == "__main__":
