@@ -11,9 +11,8 @@
     "sessions": {
       "root": "services/sessions-api",
       "framework": "hono",
-      "entrypoint": "dist/index.mjs",
-      "installCommand": "pnpm install --frozen-lockfile",
-      "buildCommand": "pnpm --filter @c9/sessions-api build"
+      "entrypoint": "src/index.ts",
+      "installCommand": "pnpm install --frozen-lockfile"
     }
   },
   "headers": [
