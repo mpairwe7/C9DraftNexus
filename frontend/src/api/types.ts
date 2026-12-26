@@ -241,6 +241,7 @@ export interface DemoSnapshotPayload {
   championPriors: Record<string, ChampionPrior>;
   championPriorsByOpponentSide: Record<string, Record<"ALL" | "BLUE" | "RED", Record<string, ChampionPrior>>>;
   opponentComfortGames: Record<string, Record<string, number>>;
+  opponentComfortWinRates: Record<string, Record<string, number>>;
   modelCvBrierScore: number | null;
   dataSource: "snapshot";
   gridMode: string;

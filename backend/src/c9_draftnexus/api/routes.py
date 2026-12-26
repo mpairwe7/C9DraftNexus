@@ -9,7 +9,7 @@ import psycopg
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from c9_draftnexus.analytics.store import AnalyticsStore
-from c9_draftnexus.catalog import PATCH_WINDOWS, VALORANT_MAPS
+from c9_draftnexus.catalog import PATCH_WINDOWS, TEAMS, VALORANT_MAPS
 from c9_draftnexus.db.neon import (
     PUBLIC_DEMO_WORKSPACE,
     DraftSessionRepository,
@@ -50,6 +50,12 @@ logger = logging.getLogger(__name__)
 WORKSPACE_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 DIGITS_RE = re.compile(r"^\d+$")
 MAX_BODY_BYTES = 131_072
+ALLOWED_LOL_OPPONENTS = frozenset(
+    str(t["teamId"])
+    for t in TEAMS
+    if t["teamId"] != "CLOUD9" and isinstance(t["titles"], list) and "LOL" in t["titles"]
+)
+ALLOWED_PATCH_WINDOWS = frozenset(PATCH_WINDOWS)
 
 
 def build_instant_demo_state(pool: list[str]) -> DraftSeriesStateModel:
@@ -243,6 +249,21 @@ def create_session(request: Request, body: SaveDraftSessionRequest) -> DraftSess
     repo = _require_configured_repo(request)
     workspace_id = _resolve_write_workspace(request)
     engine_state = state_from_dict(body.state.model_dump())
+    if engine_state.team_a_id != "CLOUD9":
+        raise HTTPException(
+            status_code=400,
+            detail={"message": f"Unsupported teamAId '{engine_state.team_a_id}'."},
+        )
+    if engine_state.team_b_id not in ALLOWED_LOL_OPPONENTS:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": f"Unsupported opponent '{engine_state.team_b_id}'."},
+        )
+    if body.patchWindow not in ALLOWED_PATCH_WINDOWS:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": f"Unsupported patchWindow '{body.patchWindow}'."},
+        )
     violations = assert_series_invariants(engine_state)
     if violations:
         raise HTTPException(

@@ -222,6 +222,36 @@ def test_sessions_crud_workspace_isolation_and_validation() -> None:
             == 400
         )
 
+        bad_patch_res = client.post(
+            "/api/sessions",
+            headers={"X-Workspace-Id": WS_A},
+            json={"title": "Bad patch", "coachNotes": "", "patchWindow": "99.99", "state": demo_state.model_dump()},
+        )
+        assert bad_patch_res.status_code == 400
+        assert "Unsupported patchWindow" in bad_patch_res.json()["detail"]["message"]
+
+        bad_opp_state = demo_state.model_dump()
+        bad_opp_state["teamBId"] = "FNC"
+        assert (
+            client.post(
+                "/api/sessions",
+                headers={"X-Workspace-Id": WS_A},
+                json={"title": "Bad opp", "coachNotes": "", "patchWindow": "14.24", "state": bad_opp_state},
+            ).status_code
+            == 400
+        )
+
+        bad_team_a_state = demo_state.model_dump()
+        bad_team_a_state["teamAId"] = "G2"
+        assert (
+            client.post(
+                "/api/sessions",
+                headers={"X-Workspace-Id": WS_A},
+                json={"title": "Bad teamA", "coachNotes": "", "patchWindow": "14.24", "state": bad_team_a_state},
+            ).status_code
+            == 400
+        )
+
         assert (
             client.post(
                 "/api/sessions",

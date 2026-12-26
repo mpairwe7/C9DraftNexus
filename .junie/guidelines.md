@@ -20,6 +20,6 @@
 - Sessions API: `pnpm --filter @c9/sessions-api typecheck && pnpm --filter @c9/sessions-api build && pnpm --filter @c9/sessions-api test`
 - Backend: `uv run --directory backend pytest -v && uv run --directory backend ruff check src tests ../scripts`
 - Cross-language parity: `python3 scripts/check_parity.py`
-- Blast-radius proofs (6 invariants): `uv run --directory backend python ../scripts/prove_blast_radius.py`
+- Blast-radius proofs (7 invariants): `uv run --directory backend python ../scripts/prove_blast_radius.py`
 - Frontend: `pnpm --filter @c9/frontend typecheck && pnpm --filter @c9/frontend test && pnpm --filter @c9/frontend build`
 - Full suite: `bash scripts/verify_all.sh` (offline Python rerun: add `--no-sync` to `uv run`)

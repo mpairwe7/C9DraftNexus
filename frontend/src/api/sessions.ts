@@ -6,6 +6,7 @@ import {
   type DraftSeriesState,
   type FearlessLockoutEntry,
 } from "@c9/draft-engine";
+import { resolveApiBase } from "./config.ts";
 import type {
   DraftSessionDetail,
   DraftSessionListResult,
@@ -15,12 +16,14 @@ import type {
   SessionStorageMode,
 } from "./types.ts";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+const API_BASE = resolveApiBase(import.meta.env.VITE_API_BASE_URL);
 const REQUEST_TIMEOUT_MS = 9000;
 const LOCAL_STORAGE_KEY = "c9-dn-saved-sessions";
 const WORKSPACE_STORAGE_KEY = "c9-dn-workspace-id";
 const WORKSPACE_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const MAX_LOCAL_SESSIONS = 25;
+const ALLOWED_LOL_OPPONENTS = new Set(["TL", "FLY", "T1", "GENG"]);
+const ALLOWED_PATCH_WINDOWS = new Set(["14.22-14.24", "14.24", "14.23", "14.22"]);
 
 let memoryWorkspaceId: string | null = null;
 
@@ -356,11 +359,20 @@ export async function saveDraftSession(
     if (!patchWindow || patchWindow.length > 32) {
       throw new Error("Patch window must be 1 to 32 characters.");
     }
+    if (!ALLOWED_PATCH_WINDOWS.has(patchWindow)) {
+      throw new Error(`Unsupported patch window "${patchWindow}".`);
+    }
     if (coachNotes.length > 2000) {
       throw new Error("Coach notes must be 2000 characters or fewer.");
     }
     if (!isDraftSeriesStateShape(input.state)) {
       throw new Error("Invalid Fearless draft state payload.");
+    }
+    if (input.state.teamAId !== "CLOUD9") {
+      throw new Error(`Unsupported teamAId "${input.state.teamAId}".`);
+    }
+    if (!ALLOWED_LOL_OPPONENTS.has(input.state.teamBId)) {
+      throw new Error(`Unsupported opponent "${input.state.teamBId}".`);
     }
     const violations = assertSeriesInvariants(input.state);
     if (violations.length > 0) {

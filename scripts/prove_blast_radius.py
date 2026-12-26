@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend" / "src"))
 
 from c9_draftnexus.analytics.store import AnalyticsStore  # noqa: E402
+from c9_draftnexus.catalog import PATCH_WINDOWS, TEAMS  # noqa: E402
 from c9_draftnexus.draft_engine import (  # noqa: E402
     apply_draft_action,
     assert_series_invariants,
@@ -21,6 +23,7 @@ from c9_draftnexus.draft_engine import (  # noqa: E402
     get_available_champions,
     get_current_game,
     get_fearless_locked_set,
+    get_next_step,
     record_game_result_and_advance,
 )
 from c9_draftnexus.etl.sample_generator import generate_demo_archives  # noqa: E402
@@ -56,11 +59,25 @@ def prove_zero_illegal_recommendations_full_bo5() -> str:
                 legal = set(get_available_champions(state))
                 locked = get_fearless_locked_set(state)
                 game_used = {a.champion_id for a in get_current_game(state).actions}
+                step_info = get_next_step(state)
+                assert step_info is not None, f"Missing next step at game {get_current_game(state).game_number}"
+                expected_team = step_info[1]
+                expected_opp = state.team_b_id if expected_team == state.team_a_id else state.team_a_id
                 assert out.recommendations, f"Empty recs at game {get_current_game(state).game_number}"
+                assert out.nextTeamId == expected_team, (
+                    f"Acting team drift: {out.nextTeamId} != {expected_team}"
+                )
                 for item in out.recommendations:
                     assert item.championId in legal, f"Illegal rec {item.championId}"
                     assert item.championId not in locked, f"Fearless leak {item.championId}"
                     assert item.championId not in game_used, f"Duplicate leak {item.championId}"
+                    assert item.evidence.teamId == expected_team, (
+                        f"Evidence teamId drift: {item.evidence.teamId} != {expected_team}"
+                    )
+                    assert item.evidence.opponentId == expected_opp, (
+                        f"Evidence opponentId drift: {item.evidence.opponentId} != {expected_opp}"
+                    )
+                    assert item.evidence.teamId != item.evidence.opponentId
                     checked_recs += 1
                 nxt = apply_draft_action(state, out.recommendations[0].championId)
                 assert nxt.ok and nxt.value is not None
@@ -137,7 +154,16 @@ def prove_design_system_token_parity() -> str:
         ("--color-on-red", "onRed"),
         ("--color-positive", "positive"),
         ("--color-warn", "warn"),
+        ("--color-chart-grid", "chartGrid"),
+        ("--color-chart-axis", "chartAxis"),
+        ("--color-chart-ref", "chartRef"),
+        ("--color-map-bg", "mapBg"),
+        ("--color-map-site", "mapSite"),
+        ("--color-map-connector", "mapConnector"),
+        ("--color-map-label", "mapLabel"),
     ]
+    expected_css_vars = {css_var for css_var, _ in key_map}
+    expected_ts_keys = {ts_key for _, ts_key in key_map}
     ts_blocks = {
         "dark": r"\bdark:\s*\{([^}]+)\}",
         "light": r"\blight:\s*\{([^}]+)\}",
@@ -151,6 +177,11 @@ def prove_design_system_token_parity() -> str:
             k: v.lower()
             for k, v in re.findall(r'([a-zA-Z0-9]+):\s*"(#[0-9a-fA-F]{6})"', match.group(1))
         }
+        assert set(ts_palettes[mode]) == expected_ts_keys, (
+            f"TS palette key mismatch for {mode}: "
+            f"extra={sorted(set(ts_palettes[mode]) - expected_ts_keys)} "
+            f"missing={sorted(expected_ts_keys - set(ts_palettes[mode]))}"
+        )
     css_blocks = [
         ("@theme", "dark", r"@theme\s*\{([^}]+)\}"),
         ("dark", "dark", r':root,\s*:root\[data-theme="dark"\]\s*\{([^}]+)\}'),
@@ -165,9 +196,12 @@ def prove_design_system_token_parity() -> str:
             k: v.lower()
             for k, v in re.findall(r"(--color-[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;", match.group(1))
         }
+        assert set(css_vars) == expected_css_vars, (
+            f"CSS color var mismatch for {label}: "
+            f"extra={sorted(set(css_vars) - expected_css_vars)} "
+            f"missing={sorted(expected_css_vars - set(css_vars))}"
+        )
         for css_var, ts_key in key_map:
-            assert css_var in css_vars, f"Missing {css_var} in CSS block {label}"
-            assert ts_key in ts_palettes[mode], f"Missing {ts_key} in TS palette {mode}"
             assert css_vars[css_var] == ts_palettes[mode][ts_key], (
                 f"Token drift {label} {css_var}: CSS={css_vars[css_var]} TS={ts_palettes[mode][ts_key]}"
             )
@@ -190,6 +224,12 @@ def _norm_sql(stmt: str) -> str:
     return re.sub(r"\s+", " ", stmt).strip()
 
 
+def _extract_ts_string_set(text: str, const_name: str) -> list[str]:
+    match = re.search(rf"const {re.escape(const_name)} = new Set\(\[([^\]]+)\]\);", text)
+    assert match is not None, f"Missing {const_name} Set declaration"
+    return re.findall(r'"([^"]+)"', match.group(1))
+
+
 def prove_neon_schema_parity() -> str:
     sql_text = (ROOT / "backend" / "sql" / "001_draft_sessions.sql").read_text(encoding="utf-8")
     ts_text = (ROOT / "services" / "sessions-api" / "src" / "schema.ts").read_text(encoding="utf-8")
@@ -202,7 +242,119 @@ def prove_neon_schema_parity() -> str:
     ts_index = index_match.group(1).strip().rstrip(";")
     assert _norm_sql(sql_parts[0]) == _norm_sql(ts_table), "CREATE TABLE DDL drift between SQL and schema.ts"
     assert _norm_sql(sql_parts[1]) == _norm_sql(ts_index), "CREATE INDEX DDL drift between SQL and schema.ts"
-    return "PASS: backend/sql/001_draft_sessions.sql and services/sessions-api/src/schema.ts are byte-normalized identical."
+
+    expected_opps = [
+        str(t["teamId"])
+        for t in TEAMS
+        if t["teamId"] != "CLOUD9" and isinstance(t["titles"], list) and "LOL" in t["titles"]
+    ]
+    expected_patches = list(PATCH_WINDOWS)
+    for rel_path in ("services/sessions-api/src/app.ts", "frontend/src/api/sessions.ts"):
+        src = (ROOT / rel_path).read_text(encoding="utf-8")
+        assert _extract_ts_string_set(src, "ALLOWED_LOL_OPPONENTS") == expected_opps, (
+            f"ALLOWED_LOL_OPPONENTS drift in {rel_path}"
+        )
+        assert _extract_ts_string_set(src, "ALLOWED_PATCH_WINDOWS") == expected_patches, (
+            f"ALLOWED_PATCH_WINDOWS drift in {rel_path}"
+        )
+    return "PASS: SQL/schema.ts DDL identical and session save allowlists synchronized across Python, Hono, and frontend."
+
+
+def prove_vercel_csp_policy() -> str:
+    vercel_data = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
+    header_entries = vercel_data.get("headers", [])
+    catch_all = [entry for entry in header_entries if entry.get("source") == "/(.*)"]
+    assert len(catch_all) == 1, f"Expected single catch-all /(.*) headers rule, got {len(catch_all)}"
+    headers_map = {
+        str(h["key"]).lower(): str(h["value"])
+        for h in catch_all[0].get("headers", [])
+    }
+    required = {
+        "x-content-type-options",
+        "x-frame-options",
+        "referrer-policy",
+        "permissions-policy",
+        "content-security-policy",
+    }
+    missing = sorted(required - set(headers_map))
+    assert not missing, f"Missing vercel.json security headers: {missing}"
+    for entry in header_entries:
+        for header in entry.get("headers", []):
+            if str(header["key"]).lower() != "content-security-policy":
+                continue
+            csp = str(header["value"])
+            policies = [p.strip() for p in csp.split(",") if p.strip()]
+            assert policies, "Empty Content-Security-Policy header"
+            for policy in policies:
+                directives = {
+                    parts[0].lower(): parts[1:]
+                    for raw in policy.split(";")
+                    if (parts := raw.strip().split())
+                }
+                connect_src = directives.get("connect-src")
+                assert connect_src == ["'self'"], f"Expected connect-src 'self', got {connect_src}"
+            lowered = csp.lower()
+            assert "localhost" not in lowered and "127.0.0.1" not in lowered, "Localhost leak in CSP"
+
+    harness = """
+import { loadConfigFromFile } from "vite";
+
+const cases = [
+  { name: "blocked", env: { VITE_API_BASE_URL: "https://api.example.com", VITE_SKIP_VERCEL_CSP_CHECK: "" }, expectError: true },
+  { name: "control", env: { VITE_API_BASE_URL: "", VITE_SKIP_VERCEL_CSP_CHECK: "" }, expectError: false },
+  { name: "optout", env: { VITE_API_BASE_URL: "https://api.example.com", VITE_SKIP_VERCEL_CSP_CHECK: "1" }, expectError: false },
+];
+
+for (const c of cases) {
+  process.env.VITE_API_BASE_URL = c.env.VITE_API_BASE_URL;
+  process.env.VITE_SKIP_VERCEL_CSP_CHECK = c.env.VITE_SKIP_VERCEL_CSP_CHECK;
+  const loaded = await loadConfigFromFile({ command: "build", mode: "production" }, "./vite.config.ts");
+  if (!loaded) throw new Error(`Failed to load vite.config.ts for ${c.name}`);
+  const flatPlugins = (loaded.config.plugins ?? []).flat(Infinity).filter(Boolean);
+  const plugin = flatPlugins.find((p) => p && typeof p === "object" && p.name === "c9-vercel-csp-guard");
+  if (!plugin || !plugin.buildStart) throw new Error(`Missing c9-vercel-csp-guard plugin for ${c.name}`);
+  const hook = typeof plugin.buildStart === "function" ? plugin.buildStart : plugin.buildStart.handler;
+  let errMsg = null;
+  const ctx = { error(msg) { errMsg = String(msg); throw new Error(errMsg); } };
+  try {
+    await hook.call(ctx);
+  } catch (err) {
+    if (!errMsg) errMsg = String(err);
+  }
+  if (c.expectError) {
+    if (!errMsg || !errMsg.includes("blocked by vercel.json Content-Security-Policy")) {
+      throw new Error(`Expected CSP block for ${c.name}, got: ${errMsg}`);
+    }
+  } else if (errMsg) {
+    throw new Error(`Unexpected CSP error for ${c.name}: ${errMsg}`);
+  }
+}
+console.log("CSP_GUARD_HARNESS_OK");
+"""
+    harness_proc = subprocess.run(
+        ["node", "--input-type=module", "-e", harness],
+        cwd=str(ROOT / "frontend"),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert harness_proc.returncode == 0 and "CSP_GUARD_HARNESS_OK" in harness_proc.stdout, (
+        f"Vite CSP plugin harness failed: stdout={harness_proc.stdout} stderr={harness_proc.stderr}"
+    )
+
+    blocked_build = subprocess.run(
+        ["pnpm", "--filter", "@c9/frontend", "exec", "vite", "build"],
+        cwd=str(ROOT),
+        env={**os.environ, "VITE_API_BASE_URL": "https://api.example.com", "VITE_SKIP_VERCEL_CSP_CHECK": ""},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    combined = f"{blocked_build.stdout}\n{blocked_build.stderr}"
+    assert blocked_build.returncode != 0 and "blocked by vercel.json Content-Security-Policy" in combined, (
+        f"Expected blocked vite build failure, rc={blocked_build.returncode}, out={combined}"
+    )
+    return "PASS: 5 vercel.json /(.*) headers valid, connect-src 'self' enforced, CSP guard executed (blocked + control + opt-out + CLI build)."
 
 
 def main() -> None:
@@ -212,7 +364,8 @@ def main() -> None:
     print("4. Raw Data Git Guard:", prove_no_raw_data_tracked())
     print("5. Design System Token Parity:", prove_design_system_token_parity())
     print("6. Neon Schema DDL Parity:", prove_neon_schema_parity())
-    print("BLAST RADIUS PROOF: ALL 6 INVARIANTS VERIFIED.")
+    print("7. Vercel CSP & Build Guard:", prove_vercel_csp_policy())
+    print("BLAST RADIUS PROOF: ALL 7 INVARIANTS VERIFIED.")
 
 
 if __name__ == "__main__":

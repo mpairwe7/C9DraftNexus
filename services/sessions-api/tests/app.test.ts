@@ -275,6 +275,9 @@ describe("@c9/sessions-api", () => {
       { title: "Extra key", extra: true, patchWindow: "14.24", state },
       { title: "Null game", patchWindow: "14.24", state: { ...state, games: [null] } },
       { title: "Extra incomplete game", patchWindow: "14.24", state: extraIncompleteGame },
+      { title: "Bad patch", patchWindow: "99.99", state },
+      { title: "Bad opp", patchWindow: "14.24", state: { ...state, teamBId: "FNC" } },
+      { title: "Bad teamA", patchWindow: "14.24", state: { ...state, teamAId: "G2" } },
       {
         title: "Illegal dup",
         patchWindow: "14.24",

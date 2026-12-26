@@ -263,17 +263,18 @@ class DraftRecommender:
         t0 = time.perf_counter()
         game = get_current_game(state)
         step_info = get_next_step(state)
-        opponent_id = state.team_b_id if target_team_id == state.team_a_id else state.team_a_id
         active_side = step_info[0].side if step_info else "BLUE"
         opp_side = "RED" if active_side == "BLUE" else "BLUE"
         active_action = step_info[0].action if step_info else None
         active_team_id = step_info[1] if step_info else None
+        acting_team_id = active_team_id or target_team_id
+        acting_opponent_id = state.team_b_id if acting_team_id == state.team_a_id else state.team_a_id
         evidence_side = opp_side if active_action == "BAN" else active_side
         available = get_available_champions(state)
 
         total_games, slice_feats = self._store.get_champion_features(
-            team_id=target_team_id,
-            opponent_id=opponent_id,
+            team_id=acting_team_id,
+            opponent_id=acting_opponent_id,
             side=evidence_side,
             game_number=None,
             patch_window=patch_window,
@@ -323,9 +324,9 @@ class DraftRecommender:
             team_wr = _shrunk_win_rate(agg.team_wins, agg.team_picks, prior_p=base_wr, prior_n=PRIOR_N)
             comfort_hit = min(1.0, (agg.team_comfort_games / 6.0) * 0.65 + agg.team_comfort_win_rate * 0.35)
             propensity = min(1.0, agg.opp_picks / max(3.0, denom_games * 0.16))
-            syn_bonus, cnt_bonus = _tag_delta(cid, ally_picks, enemy_picks)
-
             if active_action == "BAN":
+                _, cnt_bonus = _tag_delta(cid, enemy_picks, ally_picks)
+                syn_bonus = 0.0
                 win_delta = (opp_wr - 0.5) * 0.65 + (base_wr - 0.5) * 0.35
                 opp_threat = propensity * 0.42 + max(0.0, opp_wr - 0.46) * 0.9
                 score = (win_delta * 100.0 * 0.9) + (opp_threat * 24.0) + (cnt_bonus * 35.0)
@@ -336,11 +337,12 @@ class DraftRecommender:
                 bans_cited = agg.opp_bans
                 sample_cited = agg.opp_picks
                 rationale = (
-                    f"Denies {opponent_id} {evidence_side} priority (propensity {propensity:.0%}, "
+                    f"Denies {acting_opponent_id} {evidence_side} priority (propensity {propensity:.0%}, "
                     f"opp WR {opp_wr:.1%}, global n={broad_n})."
                 )
-                note = f"Opponent threat slice {opponent_id} | {evidence_side} | All games | {patch_window}"
+                note = f"Opponent threat slice {acting_opponent_id} | {evidence_side} | All games | {patch_window}"
             else:
+                syn_bonus, cnt_bonus = _tag_delta(cid, ally_picks, enemy_picks)
                 role_fit = 0.0 if role not in ally_filled_roles else -0.14
                 win_delta = (team_wr * 0.55 + side_wr * 0.45) - 0.5 + syn_bonus + cnt_bonus + (role_fit * 0.15)
                 score = (
@@ -354,10 +356,10 @@ class DraftRecommender:
                 bans_cited = agg.team_bans
                 sample_cited = agg.team_picks
                 rationale = (
-                    f"{role} fit for {active_team_id}; comfort {comfort_hit:.0%}, "
+                    f"{role} fit for {acting_team_id}; comfort {comfort_hit:.0%}, "
                     f"side WR {side_wr:.1%}, syn +{syn_bonus:.1%}, cnt +{cnt_bonus:.1%}."
                 )
-                note = f"Team pick slice {active_team_id} vs {opponent_id} | {evidence_side} | All games | {patch_window}"
+                note = f"Team pick slice {acting_team_id} vs {acting_opponent_id} | {evidence_side} | All games | {patch_window}"
 
             conf = confidence_tier(sample_cited)
             if not math.isfinite(score) or not math.isfinite(win_delta):
@@ -381,8 +383,8 @@ class DraftRecommender:
                     rationale=rationale,
                     evidence=EvidenceRecord(
                         source="GRID-schema DuckDB",
-                        teamId=active_team_id or target_team_id,
-                        opponentId=opponent_id,
+                        teamId=acting_team_id,
+                        opponentId=acting_opponent_id,
                         side=evidence_side,
                         gameNumber=None,
                         patchWindow=patch_window,
