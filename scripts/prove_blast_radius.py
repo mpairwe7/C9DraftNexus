@@ -57,10 +57,19 @@ def prove_zero_illegal_recommendations_full_bo5() -> str:
                 locked = get_fearless_locked_set(state)
                 game_used = {a.champion_id for a in get_current_game(state).actions}
                 assert out.recommendations, f"Empty recs at game {get_current_game(state).game_number}"
+                assert out.nextTeamId is not None
+                expected_opp = state.team_b_id if out.nextTeamId == state.team_a_id else state.team_a_id
                 for item in out.recommendations:
                     assert item.championId in legal, f"Illegal rec {item.championId}"
                     assert item.championId not in locked, f"Fearless leak {item.championId}"
                     assert item.championId not in game_used, f"Duplicate leak {item.championId}"
+                    assert item.evidence.teamId == out.nextTeamId, (
+                        f"Evidence teamId drift: {item.evidence.teamId} != {out.nextTeamId}"
+                    )
+                    assert item.evidence.opponentId == expected_opp, (
+                        f"Evidence opponentId drift: {item.evidence.opponentId} != {expected_opp}"
+                    )
+                    assert item.evidence.teamId != item.evidence.opponentId
                     checked_recs += 1
                 nxt = apply_draft_action(state, out.recommendations[0].championId)
                 assert nxt.ok and nxt.value is not None
@@ -137,7 +146,16 @@ def prove_design_system_token_parity() -> str:
         ("--color-on-red", "onRed"),
         ("--color-positive", "positive"),
         ("--color-warn", "warn"),
+        ("--color-chart-grid", "chartGrid"),
+        ("--color-chart-axis", "chartAxis"),
+        ("--color-chart-ref", "chartRef"),
+        ("--color-map-bg", "mapBg"),
+        ("--color-map-site", "mapSite"),
+        ("--color-map-connector", "mapConnector"),
+        ("--color-map-label", "mapLabel"),
     ]
+    expected_css_vars = {css_var for css_var, _ in key_map}
+    expected_ts_keys = {ts_key for _, ts_key in key_map}
     ts_blocks = {
         "dark": r"\bdark:\s*\{([^}]+)\}",
         "light": r"\blight:\s*\{([^}]+)\}",
@@ -151,6 +169,11 @@ def prove_design_system_token_parity() -> str:
             k: v.lower()
             for k, v in re.findall(r'([a-zA-Z0-9]+):\s*"(#[0-9a-fA-F]{6})"', match.group(1))
         }
+        assert set(ts_palettes[mode]) == expected_ts_keys, (
+            f"TS palette key mismatch for {mode}: "
+            f"extra={sorted(set(ts_palettes[mode]) - expected_ts_keys)} "
+            f"missing={sorted(expected_ts_keys - set(ts_palettes[mode]))}"
+        )
     css_blocks = [
         ("@theme", "dark", r"@theme\s*\{([^}]+)\}"),
         ("dark", "dark", r':root,\s*:root\[data-theme="dark"\]\s*\{([^}]+)\}'),
@@ -165,9 +188,12 @@ def prove_design_system_token_parity() -> str:
             k: v.lower()
             for k, v in re.findall(r"(--color-[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;", match.group(1))
         }
+        assert set(css_vars) == expected_css_vars, (
+            f"CSS color var mismatch for {label}: "
+            f"extra={sorted(set(css_vars) - expected_css_vars)} "
+            f"missing={sorted(expected_css_vars - set(css_vars))}"
+        )
         for css_var, ts_key in key_map:
-            assert css_var in css_vars, f"Missing {css_var} in CSS block {label}"
-            assert ts_key in ts_palettes[mode], f"Missing {ts_key} in TS palette {mode}"
             assert css_vars[css_var] == ts_palettes[mode][ts_key], (
                 f"Token drift {label} {css_var}: CSS={css_vars[css_var]} TS={ts_palettes[mode][ts_key]}"
             )
@@ -205,6 +231,46 @@ def prove_neon_schema_parity() -> str:
     return "PASS: backend/sql/001_draft_sessions.sql and services/sessions-api/src/schema.ts are byte-normalized identical."
 
 
+def prove_vercel_csp_policy() -> str:
+    vercel_data = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
+    header_entries = vercel_data.get("headers", [])
+    catch_all = [entry for entry in header_entries if entry.get("source") == "/(.*)"]
+    assert len(catch_all) == 1, f"Expected single catch-all /(.*) headers rule, got {len(catch_all)}"
+    headers_map = {
+        str(h["key"]).lower(): str(h["value"])
+        for h in catch_all[0].get("headers", [])
+    }
+    required = {
+        "x-content-type-options",
+        "x-frame-options",
+        "referrer-policy",
+        "permissions-policy",
+        "content-security-policy",
+    }
+    missing = sorted(required - set(headers_map))
+    assert not missing, f"Missing vercel.json security headers: {missing}"
+    for entry in header_entries:
+        for header in entry.get("headers", []):
+            if str(header["key"]).lower() != "content-security-policy":
+                continue
+            csp = str(header["value"])
+            policies = [p.strip() for p in csp.split(",") if p.strip()]
+            assert policies, "Empty Content-Security-Policy header"
+            for policy in policies:
+                directives = {
+                    parts[0].lower(): parts[1:]
+                    for raw in policy.split(";")
+                    if (parts := raw.strip().split())
+                }
+                connect_src = directives.get("connect-src")
+                assert connect_src == ["'self'"], f"Expected connect-src 'self', got {connect_src}"
+            lowered = csp.lower()
+            assert "localhost" not in lowered and "127.0.0.1" not in lowered, "Localhost leak in CSP"
+    vite_cfg = (ROOT / "frontend" / "vite.config.ts").read_text(encoding="utf-8")
+    assert "isApiBaseAllowedByCsp(" in vite_cfg
+    return "PASS: 5 vercel.json /(.*) headers valid, connect-src 'self' enforced, Vite build CSP guard wired."
+
+
 def main() -> None:
     print("1. TS/Python Fearless Parity:", prove_parity())
     print("2. Zero Illegal Recommendations:", prove_zero_illegal_recommendations_full_bo5())
@@ -212,7 +278,8 @@ def main() -> None:
     print("4. Raw Data Git Guard:", prove_no_raw_data_tracked())
     print("5. Design System Token Parity:", prove_design_system_token_parity())
     print("6. Neon Schema DDL Parity:", prove_neon_schema_parity())
-    print("BLAST RADIUS PROOF: ALL 6 INVARIANTS VERIFIED.")
+    print("7. Vercel CSP & Build Guard:", prove_vercel_csp_policy())
+    print("BLAST RADIUS PROOF: ALL 7 INVARIANTS VERIFIED.")
 
 
 if __name__ == "__main__":

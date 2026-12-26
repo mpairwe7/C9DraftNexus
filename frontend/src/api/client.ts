@@ -1,4 +1,5 @@
 import type { DraftSeriesState } from "@c9/draft-engine";
+import { resolveApiBase } from "./config.ts";
 import {
   buildSnapshotBrief,
   computeSnapshotRecommendations,
@@ -21,7 +22,7 @@ export interface ApiEnvelope<T> {
   latencyMs: number;
 }
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+const API_BASE = resolveApiBase(import.meta.env.VITE_API_BASE_URL);
 const REQUEST_TIMEOUT_MS = 1800;
 
 class HttpClientError extends Error {

@@ -140,3 +140,72 @@ def test_cv_brier_score_is_calibrated_and_finite(
     assert rec.cv_brier_score is not None
     assert math.isfinite(rec.cv_brier_score)
     assert 0.0 < rec.cv_brier_score < 0.30
+
+
+def test_opponent_turn_queries_acting_team_and_opponent_evidence(
+    services: tuple[AnalyticsStore, DraftRecommender],
+) -> None:
+    store, rec = services
+    pool = store.get_champion_pool()
+    created = create_series("rec-opp-turn", "CLOUD9", "TL", pool, blue_team_id="CLOUD9")
+    assert created.ok and created.value is not None
+    state = created.value
+
+    step0 = apply_draft_action(state, "KSante")
+    assert step0.ok and step0.value is not None
+    state = step0.value
+
+    ban_resp = rec.recommend(state, target_team_id="CLOUD9", patch_window="14.22-14.24", top_k=10)
+    assert ban_resp.nextTeamId == "TL" and ban_resp.nextSide == "RED" and ban_resp.nextAction == "BAN"
+    _, tl_blue_feats = store.get_champion_features("TL", "CLOUD9", "BLUE", None, "14.22-14.24")
+    for item in ban_resp.recommendations:
+        agg = tl_blue_feats[item.championId]
+        assert item.evidence.teamId == "TL"
+        assert item.evidence.opponentId == "CLOUD9"
+        assert item.evidence.side == "BLUE"
+        assert item.evidence.picks == agg.opp_picks
+        assert item.evidence.wins == agg.opp_wins
+        assert item.evidence.bans == agg.opp_bans
+        assert "Denies CLOUD9 BLUE priority" in item.rationale
+        assert "Opponent threat slice CLOUD9 | BLUE" in item.evidence.note
+
+    for cid in ("Rumble", "Vi", "Sejuani", "Orianna", "Ahri", "Sion"):
+        nxt = apply_draft_action(state, cid)
+        assert nxt.ok and nxt.value is not None
+        state = nxt.value
+
+    pick_resp = rec.recommend(state, target_team_id="CLOUD9", patch_window="14.22-14.24", top_k=10)
+    assert pick_resp.nextTeamId == "TL" and pick_resp.nextSide == "RED" and pick_resp.nextAction == "PICK"
+    _, tl_red_feats = store.get_champion_features("TL", "CLOUD9", "RED", None, "14.22-14.24")
+    for item in pick_resp.recommendations:
+        agg = tl_red_feats[item.championId]
+        expected_comfort = round(
+            min(1.0, (agg.team_comfort_games / 6.0) * 0.65 + agg.team_comfort_win_rate * 0.35),
+            3,
+        )
+        assert item.evidence.teamId == "TL"
+        assert item.evidence.opponentId == "CLOUD9"
+        assert item.evidence.side == "RED"
+        assert item.evidence.picks == agg.team_picks
+        assert item.evidence.wins == agg.team_wins
+        assert item.evidence.bans == agg.team_bans
+        assert item.comfortHit == expected_comfort
+        assert "fit for TL;" in item.rationale
+        assert "Team pick slice TL vs CLOUD9 | RED" in item.evidence.note
+
+    def _build_to_ban2(blue_top: str, red_jng: str):
+        base = create_series("rec-ban2-cnt", "CLOUD9", "TL", pool, blue_team_id="CLOUD9")
+        assert base.ok and base.value is not None
+        s = base.value
+        for cid in ("KSante", "Rumble", "Vi", "Sejuani", "Orianna", "Ahri", blue_top, red_jng, "Rell", "Jhin", "Lulu", "Azir", "Hwei"):
+            nxt = apply_draft_action(s, cid)
+            assert nxt.ok and nxt.value is not None
+            s = nxt.value
+        return s
+
+    red_dive_resp = rec.recommend(_build_to_ban2("Sion", "JarvanIV"), "CLOUD9", "14.22-14.24", top_k=60)
+    blue_dive_resp = rec.recommend(_build_to_ban2("Camille", "Skarner"), "CLOUD9", "14.22-14.24", top_k=60)
+    poppy_red = next(r for r in red_dive_resp.recommendations if r.championId == "Poppy")
+    poppy_blue = next(r for r in blue_dive_resp.recommendations if r.championId == "Poppy")
+    assert poppy_red.counterBonus == 0.0
+    assert poppy_blue.counterBonus == 0.016

@@ -61,9 +61,11 @@ def export_snapshot(aggregates_dir: Path, output_path: Path) -> None:
             priors_by_opponent_side[opp] = side_priors
 
         opp_comfort_counts: dict[str, dict[str, int]] = {}
+        opp_comfort_wr: dict[str, dict[str, float]] = {}
         for opp in LOL_OPPONENTS:
             _, opp_all = store.get_champion_features(opp, "CLOUD9", "ALL", None, "14.22-14.24")
             opp_comfort_counts[opp] = {cid: agg.team_comfort_games for cid, agg in opp_all.items()}
+            opp_comfort_wr[opp] = {cid: round(agg.team_comfort_win_rate, 3) for cid, agg in opp_all.items()}
 
         val_by_opponent_map: dict[str, dict[str, object]] = {}
         for opp in VAL_OPPONENTS:
@@ -90,6 +92,7 @@ def export_snapshot(aggregates_dir: Path, output_path: Path) -> None:
             "championPriors": priors_by_opponent_side["TL"]["ALL"],
             "championPriorsByOpponentSide": priors_by_opponent_side,
             "opponentComfortGames": opp_comfort_counts,
+            "opponentComfortWinRates": opp_comfort_wr,
             "modelCvBrierScore": recommender.cv_brier_score,
             "dataSource": "snapshot",
             "gridMode": "demo_aggregates",

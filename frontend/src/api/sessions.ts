@@ -6,6 +6,7 @@ import {
   type DraftSeriesState,
   type FearlessLockoutEntry,
 } from "@c9/draft-engine";
+import { resolveApiBase } from "./config.ts";
 import type {
   DraftSessionDetail,
   DraftSessionListResult,
@@ -15,7 +16,7 @@ import type {
   SessionStorageMode,
 } from "./types.ts";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+const API_BASE = resolveApiBase(import.meta.env.VITE_API_BASE_URL);
 const REQUEST_TIMEOUT_MS = 9000;
 const LOCAL_STORAGE_KEY = "c9-dn-saved-sessions";
 const WORKSPACE_STORAGE_KEY = "c9-dn-workspace-id";

@@ -17,6 +17,18 @@ import type { DataSourceMode, DraftSessionDetail, TitleMode } from "../api/types
 const CHAMP_NAMES = new Map(
   DEMO_SNAPSHOT.championCatalog.map((c) => [c.championId, c.displayName]),
 );
+const ALLOWED_LOL_OPPONENTS = new Set(
+  DEMO_SNAPSHOT.teams
+    .filter((t) => t.teamId !== "CLOUD9" && t.titles.includes("LOL"))
+    .map((t) => t.teamId),
+);
+const ALLOWED_PATCH_WINDOWS = new Set(DEMO_SNAPSHOT.patchWindows);
+const ALLOWED_VAL_OPPONENTS = new Set(
+  DEMO_SNAPSHOT.teams
+    .filter((t) => t.teamId !== "CLOUD9" && t.titles.includes("VALORANT"))
+    .map((t) => t.teamId),
+);
+const ALLOWED_VAL_MAPS = new Set(DEMO_SNAPSHOT.valorantMaps);
 
 function makeFreshSeries(opponentId: string): DraftSeriesState {
   const pool = DEMO_SNAPSHOT.championCatalog.map((c) => c.championId);
@@ -251,22 +263,35 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
 
   loadSavedSession: (session) => {
     const prev = get();
-    if (!isDraftSeriesStateShape(session.state)) {
-      const msg = `Saved draft "${session.title}" failed Fearless validation: malformed state payload.`;
+    const fail = (prefix: string, detail: string): string => {
+      const msg = `Saved draft "${session.title}" ${prefix}: ${detail}`;
       set({
         lastAnnouncement: msg,
         announcementSeq: prev.announcementSeq + 1,
       });
       return msg;
+    };
+    if (!isDraftSeriesStateShape(session.state)) {
+      return fail("failed Fearless validation", "malformed state payload.");
+    }
+    if (session.state.teamAId !== "CLOUD9") {
+      return fail("cannot be loaded", `unsupported teamAId "${session.state.teamAId}".`);
+    }
+    if (!ALLOWED_LOL_OPPONENTS.has(session.state.teamBId)) {
+      return fail("cannot be loaded", `unsupported opponent "${session.state.teamBId}".`);
+    }
+    if (session.opponentId !== session.state.teamBId) {
+      return fail(
+        "cannot be loaded",
+        `opponent mismatch ("${session.opponentId}" vs "${session.state.teamBId}").`,
+      );
+    }
+    if (!ALLOWED_PATCH_WINDOWS.has(session.patchWindow)) {
+      return fail("cannot be loaded", `unsupported patch window "${session.patchWindow}".`);
     }
     const violations = assertSeriesInvariants(session.state);
     if (violations.length > 0) {
-      const msg = `Saved draft "${session.title}" failed Fearless validation: ${violations[0]}`;
-      set({
-        lastAnnouncement: msg,
-        announcementSeq: prev.announcementSeq + 1,
-      });
-      return msg;
+      return fail("failed Fearless validation", violations[0] ?? "invariant violation.");
     }
     const capture = hasRecoverableState(prev.series)
       ? {
@@ -285,13 +310,14 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       lastError: null,
       recoverySnapshot: capture,
       demoBanner: `Loaded saved draft: ${session.title}`,
-      lastAnnouncement: `Loaded saved draft ${session.title}, Game ${session.gameNumber} against ${session.state.teamBId}.`,
+      lastAnnouncement: `Loaded saved draft ${session.title}, Game ${getCurrentGame(session.state).gameNumber} against ${session.state.teamBId}.`,
       announcementSeq: prev.announcementSeq + 1,
     });
     return null;
   },
 
   resetSeries: (nextOpponent) => {
+    if (nextOpponent !== undefined && !ALLOWED_LOL_OPPONENTS.has(nextOpponent)) return;
     const prev = get();
     const opp = nextOpponent ?? prev.opponentId;
     const capture = hasRecoverableState(prev.series)
@@ -343,7 +369,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
 
   setOpponent: (opponentId) => {
     const prev = get();
-    if (opponentId === prev.opponentId) return;
+    if (!ALLOWED_LOL_OPPONENTS.has(opponentId) || opponentId === prev.opponentId) return;
     const capture = hasRecoverableState(prev.series)
       ? {
           label: "Opponent switch",
@@ -364,9 +390,18 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
     });
   },
 
-  setValorantOpponent: (valorantOpponentId) => set({ valorantOpponentId }),
-  setValorantMap: (valorantMap) => set({ valorantMap }),
-  setPatchWindow: (patchWindow) => set({ patchWindow }),
+  setValorantOpponent: (valorantOpponentId) => {
+    if (!ALLOWED_VAL_OPPONENTS.has(valorantOpponentId)) return;
+    set({ valorantOpponentId });
+  },
+  setValorantMap: (valorantMap) => {
+    if (!ALLOWED_VAL_MAPS.has(valorantMap)) return;
+    set({ valorantMap });
+  },
+  setPatchWindow: (patchWindow) => {
+    if (!ALLOWED_PATCH_WINDOWS.has(patchWindow)) return;
+    set({ patchWindow });
+  },
   setScoutingSide: (scoutingSide) => set({ scoutingSide }),
   setViewedGameIndex: (index) =>
     set((prev) => {

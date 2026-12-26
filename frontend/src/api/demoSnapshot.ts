@@ -210,12 +210,14 @@ export function computeSnapshotRecommendations(
   const game = getCurrentGame(state);
   const next = getNextStep(state);
   const available = getAvailableChampions(state);
-  const opponentId = targetTeamId === state.teamAId ? state.teamBId : state.teamAId;
+  const seriesOpponentId = state.teamAId === "CLOUD9" ? state.teamBId : state.teamAId;
+  const actingTeamId = next?.teamId ?? targetTeamId;
+  const actingOpponentId = actingTeamId === state.teamAId ? state.teamBId : state.teamAId;
   const activeSide = next?.side ?? "BLUE";
   const oppSide = activeSide === "BLUE" ? "RED" : "BLUE";
   const evidenceSide = next?.action === "BAN" ? oppSide : activeSide;
-  const priors = lookupPriors(opponentId, evidenceSide);
-  const blueWinProb = estimateBlueWinProbFromPicks(game.bluePicks, game.redPicks, opponentId);
+  const priors = lookupPriors(seriesOpponentId, evidenceSide);
+  const blueWinProb = estimateBlueWinProbFromPicks(game.bluePicks, game.redPicks, seriesOpponentId);
 
   if (!next || available.length === 0) {
     return {
@@ -252,31 +254,64 @@ export function computeSnapshotRecommendations(
     const meta = CHAMP_META.get(cid);
     const role: Role = meta?.role ?? "MID";
     const prior = priors[cid] ?? EMPTY_PRIOR;
+    const isCloud9Turn = actingTeamId === "CLOUD9";
+    const actingPicks = isCloud9Turn ? prior.teamPicks : prior.oppPicks;
+    const actingWins = isCloud9Turn ? prior.teamWins : prior.oppWins;
+    const actingBans = isCloud9Turn ? (prior.teamBans ?? 0) : prior.oppBans;
+    const enemyPriorPicks = isCloud9Turn ? prior.oppPicks : prior.teamPicks;
+    const enemyPriorWins = isCloud9Turn ? prior.oppWins : prior.teamWins;
+    const enemyPriorBans = isCloud9Turn ? prior.oppBans : (prior.teamBans ?? 0);
+    const actingComfortGames = isCloud9Turn
+      ? prior.comfortGames
+      : (DEMO_SNAPSHOT.opponentComfortGames?.[actingTeamId]?.[cid] ?? 0);
+    const actingComfortWinRate = isCloud9Turn
+      ? prior.comfortWinRate
+      : (DEMO_SNAPSHOT.opponentComfortWinRates[actingTeamId]?.[cid] ?? 0.5);
     const baseWr = shrunk(prior.globalWins, prior.globalPicks);
     const sidePicks = next.side === "BLUE" ? prior.bluePicks : prior.redPicks;
     const sideWins = next.side === "BLUE" ? prior.blueWins : prior.redWins;
     const sideWr = shrunk(sideWins, sidePicks, baseWr);
-    const oppWr = shrunk(prior.oppWins, prior.oppPicks, baseWr);
-    const teamWr = shrunk(prior.teamWins, prior.teamPicks, baseWr);
-    const comfortHit = Math.min(1, (prior.comfortGames / 6) * 0.65 + prior.comfortWinRate * 0.35);
-    const propensity = Math.min(1, prior.oppPicks / Math.max(3, totalGames * 0.16));
-    const { syn, cnt } = tagDelta(cid, allyPicks, enemyPicks);
-    const counterBonus = next.action === "BAN" ? tagDelta(cid, enemyPicks, allyPicks).cnt : cnt;
-    const n = next.action === "BAN" ? prior.oppPicks : prior.teamPicks;
+    const oppWr = shrunk(enemyPriorWins, enemyPriorPicks, baseWr);
+    const teamWr = shrunk(actingWins, actingPicks, baseWr);
+    const comfortHit = Math.min(1, (actingComfortGames / 6) * 0.65 + actingComfortWinRate * 0.35);
+    const propensity = Math.min(1, enemyPriorPicks / Math.max(3, totalGames * 0.16));
+    const isBan = next.action === "BAN";
 
+    let synBonus: number;
+    let counterBonus: number;
     let winDelta: number;
     let score: number;
+    let n: number;
+    let winsCited: number;
+    let picksCited: number;
+    let bansCited: number;
     let rationale: string;
-    if (next.action === "BAN") {
+    let note: string;
+    if (isBan) {
+      synBonus = 0;
+      counterBonus = tagDelta(cid, enemyPicks, allyPicks).cnt;
+      n = enemyPriorPicks;
+      winsCited = enemyPriorWins;
+      picksCited = enemyPriorPicks;
+      bansCited = enemyPriorBans;
       winDelta = (oppWr - 0.5) * 0.65 + (baseWr - 0.5) * 0.35;
       const oppThreat = propensity * 0.42 + Math.max(0, oppWr - 0.46) * 0.9;
-      score = winDelta * 90 + oppThreat * 24 + counterBonus * 35 - (prior.comfortGames >= 4 ? 2.2 : 0);
-      rationale = `Denies ${opponentId} ${evidenceSide} priority (propensity ${Math.round(propensity * 100)}%, opp WR ${(oppWr * 100).toFixed(1)}%, n=${n}).`;
+      score = winDelta * 90 + oppThreat * 24 + counterBonus * 35 - (actingComfortGames >= 4 ? 2.2 : 0);
+      rationale = `Denies ${actingOpponentId} ${evidenceSide} priority (propensity ${Math.round(propensity * 100)}%, opp WR ${(oppWr * 100).toFixed(1)}%, global n=${prior.globalPicks}).`;
+      note = `Opponent threat slice ${actingOpponentId} | ${evidenceSide} | All games | 14.22-14.24${patchSuffix}`;
     } else {
+      const delta = tagDelta(cid, allyPicks, enemyPicks);
+      synBonus = delta.syn;
+      counterBonus = delta.cnt;
+      n = actingPicks;
+      winsCited = actingWins;
+      picksCited = actingPicks;
+      bansCited = actingBans;
       const roleFit = filledRoles.has(role) ? -0.14 : 0;
-      winDelta = teamWr * 0.55 + sideWr * 0.45 - 0.5 + syn + counterBonus + roleFit * 0.15;
+      winDelta = teamWr * 0.55 + sideWr * 0.45 - 0.5 + synBonus + counterBonus + roleFit * 0.15;
       score = winDelta * 100 + comfortHit * 14 + propensity * 3.5 + roleFit * 45;
-      rationale = `${role} fit for ${next.teamId}; comfort ${Math.round(comfortHit * 100)}%, side WR ${(sideWr * 100).toFixed(1)}%, syn +${(syn * 100).toFixed(1)}%, cnt +${(counterBonus * 100).toFixed(1)}%.`;
+      rationale = `${role} fit for ${actingTeamId}; comfort ${Math.round(comfortHit * 100)}%, side WR ${(sideWr * 100).toFixed(1)}%, syn +${(synBonus * 100).toFixed(1)}%, cnt +${(counterBonus * 100).toFixed(1)}%.`;
+      note = `Team pick slice ${actingTeamId} vs ${actingOpponentId} | ${evidenceSide} | All games | 14.22-14.24${patchSuffix}`;
     }
 
     return {
@@ -288,23 +323,23 @@ export function computeSnapshotRecommendations(
       winDelta: Math.round(winDelta * 10000) / 10000,
       comfortHit: Math.round(comfortHit * 1000) / 1000,
       propensity: Math.round(propensity * 1000) / 1000,
-      synergyBonus: syn,
+      synergyBonus: synBonus,
       counterBonus,
       sampleSize: n,
       confidenceTier: tier(n),
       rationale,
       evidence: {
         source: "GRID-schema Snapshot",
-        teamId: next.teamId,
-        opponentId,
+        teamId: actingTeamId,
+        opponentId: actingOpponentId,
         side: evidenceSide,
         gameNumber: null,
         patchWindow: "14.22-14.24",
         sampleSize: n,
-        wins: next.action === "BAN" ? prior.oppWins : prior.teamWins,
-        picks: next.action === "BAN" ? prior.oppPicks : prior.teamPicks,
-        bans: next.action === "BAN" ? prior.oppBans : (prior.teamBans ?? 0),
-        note: `Offline snapshot slice | ${evidenceSide} | All games | 14.22-14.24${patchSuffix}`,
+        wins: winsCited,
+        picks: picksCited,
+        bans: bansCited,
+        note,
       },
     };
   });
