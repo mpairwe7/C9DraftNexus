@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from c9_draftnexus.analytics.store import AnalyticsStore
 from c9_draftnexus.catalog import PATCH_WINDOWS, VALORANT_MAPS
@@ -146,22 +146,19 @@ def _parse_limit_param(limit: str | None) -> int:
             status_code=400,
             detail={"message": "limit must be an integer between 1 and 50."},
         )
-    parsed = int(limit)
+    significant = limit.lstrip("0")
+    if not significant or len(significant) > 2:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "limit must be an integer between 1 and 50."},
+        )
+    parsed = int(significant)
     if parsed < 1 or parsed > 50:
         raise HTTPException(
             status_code=400,
             detail={"message": "limit must be an integer between 1 and 50."},
         )
     return parsed
-
-
-async def _enforce_body_size(request: Request) -> None:
-    body = await request.body()
-    if len(body) > MAX_BODY_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail={"message": "Request body exceeds 128 KB limit."},
-        )
 
 
 def _handle_db_error(exc: Exception) -> HTTPException:
@@ -241,7 +238,6 @@ def get_session(request: Request, session_id: str) -> DraftSessionDetail:
     "/sessions",
     response_model=DraftSessionDetail,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(_enforce_body_size)],
 )
 def create_session(request: Request, body: SaveDraftSessionRequest) -> DraftSessionDetail:
     repo = _require_configured_repo(request)

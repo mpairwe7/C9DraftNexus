@@ -45,7 +45,7 @@ uv sync --directory backend
 ```
 
 ### 2. Optional: Connect Neon PostgreSQL (Saved Bo5 Draft Sessions)
-Draft recommendations and scouting run zero-config without any database. To enable persistent saved Bo5 draft sessions and coach notes across devices via **Neon PostgreSQL**:
+Draft recommendations and scouting run zero-config without any database. To enable persistent saved Bo5 draft sessions and coach notes within the same browser workspace via **Neon PostgreSQL** (copy/share `localStorage["c9-dn-workspace-id"]` if you want to access the same workspace on another browser):
 ```bash
 # Link an existing Neon project (or provision via `vercel integration add neon` for Vercel-managed orgs)
 neon link --project-id <YOUR_NEON_PROJECT_ID> --no-config -y

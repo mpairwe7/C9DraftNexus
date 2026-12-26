@@ -11,10 +11,11 @@ import { cors } from "hono/cors";
 import { SCHEMA_INDEX_SQL, SCHEMA_TABLE_SQL } from "./schema.ts";
 
 export type SqlRow = Record<string, unknown>;
-export type SqlRunner = (
-  strings: TemplateStringsArray,
-  ...values: unknown[]
-) => Promise<SqlRow[]>;
+export interface SqlQuery {
+  text: string;
+  values: unknown[];
+}
+export type SqlBatchRunner = (queries: readonly SqlQuery[]) => Promise<SqlRow[][]>;
 
 export interface DraftSessionSummary {
   id: string;
@@ -40,9 +41,13 @@ export const PUBLIC_DEMO_WORKSPACE = "public-demo";
 export const MAX_SESSIONS_PER_WORKSPACE = 50;
 export const MAX_BODY_BYTES = 131_072;
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WORKSPACE_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const DIGITS_RE = /^\d+$/;
+const STATEMENT_TIMEOUT_QUERY: SqlQuery = {
+  text: "SET LOCAL statement_timeout = 5000",
+  values: [],
+};
 
 const BODY_KEYS = new Set(["title", "coachNotes", "patchWindow", "state"]);
 const SERIES_KEYS = new Set([
@@ -73,10 +78,6 @@ const GAME_KEYS = new Set([
 ]);
 const ACTION_KEYS = new Set(["stepIndex", "side", "teamId", "action", "championId"]);
 const LOCKOUT_KEYS = new Set(["championId", "gameNumber", "pickedByTeamId", "side"]);
-
-function staticTemplate(sqlText: string): TemplateStringsArray {
-  return Object.assign([sqlText], { raw: [sqlText] }) as TemplateStringsArray;
-}
 
 function logDbError(context: string, err: unknown): void {
   const name = err instanceof Error ? err.name : "UnknownError";
@@ -245,13 +246,20 @@ function toDetail(row: SqlRow): DraftSessionDetail {
   };
 }
 
-async function runSchema(sql: SqlRunner): Promise<void> {
-  const existing = await sql`SELECT to_regclass('public.draft_sessions') AS tbl`;
-  if (existing[0]?.tbl) {
+async function runSchema(runBatch: SqlBatchRunner): Promise<void> {
+  const [, existing] = await runBatch([
+    STATEMENT_TIMEOUT_QUERY,
+    { text: "SELECT to_regclass('public.draft_sessions') AS tbl", values: [] },
+  ]);
+  if (existing?.[0]?.tbl) {
     return;
   }
-  await sql(staticTemplate(SCHEMA_TABLE_SQL));
-  await sql(staticTemplate(SCHEMA_INDEX_SQL));
+  await runBatch([
+    STATEMENT_TIMEOUT_QUERY,
+    { text: "SELECT pg_advisory_xact_lock(729001)", values: [] },
+    { text: SCHEMA_TABLE_SQL, values: [] },
+    { text: SCHEMA_INDEX_SQL, values: [] },
+  ]);
 }
 
 function resolveReadWorkspace(raw: string | undefined): string | null {
@@ -270,7 +278,7 @@ function resolveWriteWorkspace(raw: string | undefined): string | null {
   return cleaned;
 }
 
-export function createSessionsApp(getSql: () => SqlRunner | null) {
+export function createSessionsApp(getRunner: () => SqlBatchRunner | null) {
   const app = new Hono().basePath("/api/sessions");
   app.use(
     "*",
@@ -283,9 +291,9 @@ export function createSessionsApp(getSql: () => SqlRunner | null) {
 
   let schemaPromise: Promise<void> | null = null;
 
-  async function ensureSchema(sql: SqlRunner): Promise<void> {
+  async function ensureSchema(runBatch: SqlBatchRunner): Promise<void> {
     if (!schemaPromise) {
-      schemaPromise = runSchema(sql).catch((err) => {
+      schemaPromise = runSchema(runBatch).catch((err) => {
         schemaPromise = null;
         throw err;
       });
@@ -294,17 +302,17 @@ export function createSessionsApp(getSql: () => SqlRunner | null) {
   }
 
   app.get("/health", (c) => {
-    const sql = getSql();
+    const runBatch = getRunner();
     return c.json({
       status: "ok",
-      databaseConfigured: sql !== null,
-      provider: sql !== null ? "neon_postgres" : "none",
+      databaseConfigured: runBatch !== null,
+      provider: runBatch !== null ? "neon_postgres" : "none",
     });
   });
 
   app.get("/", async (c) => {
-    const sql = getSql();
-    if (!sql) {
+    const runBatch = getRunner();
+    if (!runBatch) {
       return c.json({ detail: { message: "Neon PostgreSQL is not configured." } }, 503);
     }
     const workspaceId = resolveReadWorkspace(c.req.header("X-Workspace-Id"));
@@ -320,7 +328,14 @@ export function createSessionsApp(getSql: () => SqlRunner | null) {
           400,
         );
       }
-      limit = Number.parseInt(rawLimit, 10);
+      const significant = rawLimit.replace(/^0+/, "");
+      if (!significant || significant.length > 2) {
+        return c.json(
+          { detail: { message: "limit must be an integer between 1 and 50." } },
+          400,
+        );
+      }
+      limit = Number.parseInt(significant, 10);
       if (limit < 1 || limit > 50) {
         return c.json(
           { detail: { message: "limit must be an integer between 1 and 50." } },
@@ -329,16 +344,22 @@ export function createSessionsApp(getSql: () => SqlRunner | null) {
       }
     }
     try {
-      await ensureSchema(sql);
-      const rows = await sql`
-        SELECT id, workspace_id, title, opponent_id, patch_window, coach_notes,
-               game_number, team_a_wins, team_b_wins, fearless_lockout_count,
-               series_completed, created_at, updated_at
-        FROM draft_sessions
-        WHERE workspace_id IN (${workspaceId}, ${PUBLIC_DEMO_WORKSPACE})
-        ORDER BY updated_at DESC, id DESC
-        LIMIT ${limit}
-      `;
+      await ensureSchema(runBatch);
+      const [, rows = []] = await runBatch([
+        STATEMENT_TIMEOUT_QUERY,
+        {
+          text: `
+            SELECT id, workspace_id, title, opponent_id, patch_window, coach_notes,
+                   game_number, team_a_wins, team_b_wins, fearless_lockout_count,
+                   series_completed, created_at, updated_at
+            FROM draft_sessions
+            WHERE workspace_id IN ($1, $2)
+            ORDER BY updated_at DESC, id DESC
+            LIMIT $3
+          `,
+          values: [workspaceId, PUBLIC_DEMO_WORKSPACE, limit],
+        },
+      ]);
       return c.json({
         sessions: rows.map(toSummary),
         storage: "neon_postgres",
@@ -350,8 +371,8 @@ export function createSessionsApp(getSql: () => SqlRunner | null) {
   });
 
   app.get("/:id", async (c) => {
-    const sql = getSql();
-    if (!sql) {
+    const runBatch = getRunner();
+    if (!runBatch) {
       return c.json({ detail: { message: "Neon PostgreSQL is not configured." } }, 503);
     }
     const workspaceId = resolveReadWorkspace(c.req.header("X-Workspace-Id"));
@@ -362,17 +383,22 @@ export function createSessionsApp(getSql: () => SqlRunner | null) {
     if (!UUID_RE.test(id)) {
       return c.json({ detail: { message: "Invalid session UUID." } }, 400);
     }
-    const canonicalId = id.toLowerCase();
     try {
-      await ensureSchema(sql);
-      const rows = await sql`
-        SELECT id, workspace_id, title, opponent_id, patch_window, coach_notes,
-               game_number, team_a_wins, team_b_wins, fearless_lockout_count,
-               series_completed, state_json, created_at, updated_at
-        FROM draft_sessions
-        WHERE id = ${canonicalId}::uuid
-          AND workspace_id IN (${workspaceId}, ${PUBLIC_DEMO_WORKSPACE})
-      `;
+      await ensureSchema(runBatch);
+      const [, rows = []] = await runBatch([
+        STATEMENT_TIMEOUT_QUERY,
+        {
+          text: `
+            SELECT id, workspace_id, title, opponent_id, patch_window, coach_notes,
+                   game_number, team_a_wins, team_b_wins, fearless_lockout_count,
+                   series_completed, state_json, created_at, updated_at
+            FROM draft_sessions
+            WHERE id = $1::uuid
+              AND workspace_id IN ($2, $3)
+          `,
+          values: [id, workspaceId, PUBLIC_DEMO_WORKSPACE],
+        },
+      ]);
       const row = rows[0];
       if (!row) {
         return c.json({ detail: { message: "Draft session not found." } }, 404);
@@ -392,8 +418,8 @@ export function createSessionsApp(getSql: () => SqlRunner | null) {
   });
 
   app.post("/", async (c) => {
-    const sql = getSql();
-    if (!sql) {
+    const runBatch = getRunner();
+    if (!runBatch) {
       return c.json({ detail: { message: "Neon PostgreSQL is not configured." } }, 503);
     }
     const workspaceId = resolveWriteWorkspace(c.req.header("X-Workspace-Id"));
@@ -479,46 +505,60 @@ export function createSessionsApp(getSql: () => SqlRunner | null) {
     const id = crypto.randomUUID().toLowerCase();
     const stateJson = JSON.stringify(body.state);
     try {
-      await ensureSchema(sql);
-      const countRows = await sql`
-        SELECT COUNT(*)::int AS cnt
-        FROM draft_sessions
-        WHERE workspace_id = ${workspaceId}
-      `;
-      const existingCount = Number(countRows[0]?.cnt ?? 0);
-      if (existingCount >= MAX_SESSIONS_PER_WORKSPACE) {
+      await ensureSchema(runBatch);
+      const [, , insertedRows = []] = await runBatch([
+        STATEMENT_TIMEOUT_QUERY,
+        { text: "SELECT pg_advisory_xact_lock(hashtext($1))", values: [workspaceId] },
+        {
+          text: `
+            INSERT INTO draft_sessions (
+              id, workspace_id, title, opponent_id, patch_window, coach_notes,
+              game_number, team_a_wins, team_b_wins, fearless_lockout_count,
+              series_completed, state_json
+            )
+            SELECT
+              $1::uuid,
+              $2,
+              $3,
+              $4,
+              $5,
+              $6,
+              $7,
+              $8,
+              $9,
+              $10,
+              $11,
+              $12::jsonb
+            WHERE (
+              SELECT COUNT(*) FROM draft_sessions WHERE workspace_id = $2
+            ) < $13
+            RETURNING id, workspace_id, title, opponent_id, patch_window, coach_notes,
+                      game_number, team_a_wins, team_b_wins, fearless_lockout_count,
+                      series_completed, state_json, created_at, updated_at
+          `,
+          values: [
+            id,
+            workspaceId,
+            title,
+            body.state.teamBId,
+            patchWindow,
+            coachNotes,
+            game.gameNumber,
+            body.state.teamAWins,
+            body.state.teamBWins,
+            body.state.fearlessLockouts.length,
+            body.state.completed,
+            stateJson,
+            MAX_SESSIONS_PER_WORKSPACE,
+          ],
+        },
+      ]);
+      const row = insertedRows[0];
+      if (!row) {
         return c.json(
           { detail: { message: "Workspace session limit reached (50 max)." } },
           429,
         );
-      }
-      const rows = await sql`
-        INSERT INTO draft_sessions (
-          id, workspace_id, title, opponent_id, patch_window, coach_notes,
-          game_number, team_a_wins, team_b_wins, fearless_lockout_count,
-          series_completed, state_json
-        )
-        VALUES (
-          ${id}::uuid,
-          ${workspaceId},
-          ${title},
-          ${body.state.teamBId},
-          ${patchWindow},
-          ${coachNotes},
-          ${game.gameNumber},
-          ${body.state.teamAWins},
-          ${body.state.teamBWins},
-          ${body.state.fearlessLockouts.length},
-          ${body.state.completed},
-          ${stateJson}::jsonb
-        )
-        RETURNING id, workspace_id, title, opponent_id, patch_window, coach_notes,
-                  game_number, team_a_wins, team_b_wins, fearless_lockout_count,
-                  series_completed, state_json, created_at, updated_at
-      `;
-      const row = rows[0];
-      if (!row) {
-        return c.json({ detail: { message: "Insert returned no row." } }, 500);
       }
       return c.json(toDetail(row), 201);
     } catch (err) {
@@ -528,8 +568,8 @@ export function createSessionsApp(getSql: () => SqlRunner | null) {
   });
 
   app.delete("/:id", async (c) => {
-    const sql = getSql();
-    if (!sql) {
+    const runBatch = getRunner();
+    if (!runBatch) {
       return c.json({ detail: { message: "Neon PostgreSQL is not configured." } }, 503);
     }
     const workspaceId = resolveWriteWorkspace(c.req.header("X-Workspace-Id"));
@@ -543,14 +583,23 @@ export function createSessionsApp(getSql: () => SqlRunner | null) {
     if (!UUID_RE.test(id)) {
       return c.json({ detail: { message: "Invalid session UUID." } }, 400);
     }
-    const canonicalId = id.toLowerCase();
     try {
-      await ensureSchema(sql);
-      const found = await sql`
-        SELECT workspace_id
-        FROM draft_sessions
-        WHERE id = ${canonicalId}::uuid
-      `;
+      await ensureSchema(runBatch);
+      const [, found = [], deletedRows = []] = await runBatch([
+        STATEMENT_TIMEOUT_QUERY,
+        {
+          text: "SELECT workspace_id FROM draft_sessions WHERE id = $1::uuid",
+          values: [id],
+        },
+        {
+          text: `
+            DELETE FROM draft_sessions
+            WHERE id = $1::uuid AND workspace_id = $2
+            RETURNING id
+          `,
+          values: [id, workspaceId],
+        },
+      ]);
       const ownerRow = found[0];
       if (!ownerRow) {
         return c.json({ detail: { message: "Draft session not found." } }, 404);
@@ -559,18 +608,10 @@ export function createSessionsApp(getSql: () => SqlRunner | null) {
       if (owner === PUBLIC_DEMO_WORKSPACE) {
         return c.json({ detail: { message: "Demo showcase session is read-only." } }, 403);
       }
-      if (owner !== workspaceId) {
+      if (owner !== workspaceId || deletedRows.length === 0) {
         return c.json({ detail: { message: "Draft session not found." } }, 404);
       }
-      const rows = await sql`
-        DELETE FROM draft_sessions
-        WHERE id = ${canonicalId}::uuid AND workspace_id = ${workspaceId}
-        RETURNING id
-      `;
-      if (rows.length === 0) {
-        return c.json({ detail: { message: "Draft session not found." } }, 404);
-      }
-      return c.json({ deleted: true, id: canonicalId });
+      return c.json({ deleted: true, id });
     } catch (err) {
       logDbError("DELETE /api/sessions/:id", err);
       return c.json({ detail: { message: "Database delete failed." } }, 500);

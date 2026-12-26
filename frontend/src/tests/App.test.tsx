@@ -3,7 +3,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiClient from "../api/client.ts";
-import { deleteDraftSession, getDraftSession } from "../api/sessions.ts";
+import {
+  deleteDraftSession,
+  getDraftSession,
+  listDraftSessions,
+  saveDraftSession,
+} from "../api/sessions.ts";
 import {
   computeSnapshotRecommendations,
   DEMO_SNAPSHOT,
@@ -533,6 +538,7 @@ describe("C9 DraftNexus UI", () => {
         expect(resolveSlowA).not.toBeNull();
       });
       expect(screen.getByRole("button", { name: "Load Fast Session B (G1, 0-0)" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: /AI Step/i }));
       await act(async () => {
         resolveSlowA?.(
           jsonRes({
@@ -554,8 +560,11 @@ describe("C9 DraftNexus UI", () => {
         );
       });
       await waitFor(() => {
-        expect(screen.getByText(/Game 3 of 5/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(/Load cancelled because the active draft changed while loading/i),
+        ).toBeInTheDocument();
       });
+      expect(screen.getByText(/Game 1 of 5/i)).toBeInTheDocument();
 
       fetchMock.mockImplementationOnce(async () =>
         jsonRes({ detail: { message: "Database query failed." } }, 500),
@@ -565,6 +574,83 @@ describe("C9 DraftNexus UI", () => {
         expect(screen.getByText("Unavailable")).toBeInTheDocument();
       });
       expect(screen.getByText("Database query failed.")).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps browser-only drafts reachable after Neon reconnects and rejects saves past the 25-item local cap", async () => {
+    window.localStorage.removeItem("c9-dn-saved-sessions");
+    const demoState = DEMO_SNAPSHOT.instantDemoState;
+    const offlineFetch = vi.fn<() => Promise<Response>>(async () => {
+      throw new TypeError("offline");
+    });
+    vi.stubGlobal("fetch", offlineFetch);
+    try {
+      const saved = await saveDraftSession({
+        title: "Offline Draft 1",
+        coachNotes: "Must survive reconnect",
+        patchWindow: "14.22-14.24",
+        state: demoState,
+      });
+      expect(saved.storage).toBe("local_browser");
+      expect(saved.session.source).toBe("local_browser");
+
+      const callsBeforeReconnect = offlineFetch.mock.calls.length;
+      offlineFetch.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            storage: "neon_postgres",
+            sessions: [
+              {
+                id: "00000000-0000-4000-8000-00000000c901",
+                title: "Neon Demo",
+                opponentId: "TL",
+                patchWindow: "14.22-14.24",
+                coachNotes: "",
+                gameNumber: 3,
+                teamAWins: 1,
+                teamBWins: 1,
+                fearlessLockoutCount: 20,
+                seriesCompleted: false,
+                readOnly: true,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date(0).toISOString(),
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+      const merged = await listDraftSessions();
+      expect(merged.storage).toBe("neon_postgres");
+      expect(merged.sessions).toHaveLength(2);
+      expect(merged.sessions.some((s) => s.id === saved.session.id && s.source === "local_browser")).toBe(true);
+
+      const loadedLocal = await getDraftSession(saved.session.id, "local_browser");
+      expect(loadedLocal.storage).toBe("local_browser");
+      expect(offlineFetch.mock.calls.length).toBe(callsBeforeReconnect + 1);
+
+      const deletedLocal = await deleteDraftSession(saved.session.id, "local_browser");
+      expect(deletedLocal.deleted).toBe(true);
+      expect(offlineFetch.mock.calls.length).toBe(callsBeforeReconnect + 1);
+
+      for (let i = 0; i < 25; i += 1) {
+        await saveDraftSession({
+          title: `Local Cap ${i}`,
+          coachNotes: "",
+          patchWindow: "14.22-14.24",
+          state: demoState,
+        });
+      }
+      await expect(
+        saveDraftSession({
+          title: "Overflow 26",
+          coachNotes: "",
+          patchWindow: "14.22-14.24",
+          state: demoState,
+        }),
+      ).rejects.toThrow("Local browser draft limit reached (25 max)");
     } finally {
       vi.unstubAllGlobals();
     }

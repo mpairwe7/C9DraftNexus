@@ -71,7 +71,12 @@ class DraftGameStateModel(BaseModel):
     @field_validator("blueBans", "redBans", "bluePicks", "redPicks", mode="before")
     @classmethod
     def _validate_lists(cls, value: object) -> object:
-        return _reject_nul_list(value, field_name="game array")
+        checked = _reject_nul_list(value, field_name="game array")
+        if isinstance(checked, list):
+            for item in checked:
+                if not isinstance(item, str) or not (1 <= len(item) <= 64):
+                    raise ValueError("Champion ID entries must be 1 to 64 characters.")
+        return checked
 
 
 class FearlessLockoutEntryModel(BaseModel):
@@ -119,7 +124,12 @@ class DraftSeriesStateModel(BaseModel):
     @field_validator("championPool", mode="before")
     @classmethod
     def _validate_pool(cls, value: object) -> object:
-        return _reject_nul_list(value, field_name="championPool")
+        checked = _reject_nul_list(value, field_name="championPool")
+        if isinstance(checked, list):
+            for item in checked:
+                if not isinstance(item, str) or not (1 <= len(item) <= 64):
+                    raise ValueError("Champion ID entries must be 1 to 64 characters.")
+        return checked
 
 
 class ChampionMetaModel(BaseModel):

@@ -261,6 +261,7 @@ export interface DraftSessionSummary {
   fearlessLockoutCount: number;
   seriesCompleted: boolean;
   readOnly?: boolean;
+  source?: "neon_postgres" | "local_browser";
   createdAt: string;
   updatedAt: string;
 }

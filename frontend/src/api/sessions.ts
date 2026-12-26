@@ -222,6 +222,7 @@ function toSummary(detail: DraftSessionDetail): DraftSessionSummary {
     fearlessLockoutCount: detail.fearlessLockoutCount,
     seriesCompleted: detail.seriesCompleted,
     readOnly: detail.readOnly,
+    source: "local_browser",
     createdAt: detail.createdAt,
     updatedAt: detail.updatedAt,
   };
@@ -285,15 +286,22 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export async function listDraftSessions(): Promise<DraftSessionListResult> {
+  const localSummaries = readLocalSessions().map(toSummary);
   try {
     const data = await requestJson<{ sessions: DraftSessionSummary[]; storage: "neon_postgres" }>(
       "/api/sessions",
     );
-    return { sessions: data.sessions, storage: data.storage };
+    const remoteSummaries = data.sessions.map((session) => ({
+      ...session,
+      source: "neon_postgres" as const,
+    }));
+    const merged = [...localSummaries, ...remoteSummaries];
+    merged.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return { sessions: merged, storage: data.storage };
   } catch (err) {
     if (!shouldFallbackToLocal(err)) throw err;
     return {
-      sessions: readLocalSessions().map(toSummary),
+      sessions: localSummaries,
       storage: "local_browser",
       fallbackReason: fallbackReasonFor(err),
     };
@@ -302,17 +310,25 @@ export async function listDraftSessions(): Promise<DraftSessionListResult> {
 
 export async function getDraftSession(
   id: string,
+  source?: "neon_postgres" | "local_browser",
 ): Promise<{ session: DraftSessionDetail; storage: SessionStorageMode }> {
+  if (source === "local_browser") {
+    const hit = readLocalSessions().find((item) => item.id === id);
+    if (!hit) {
+      throw new Error("Saved draft session was not found.");
+    }
+    return { session: { ...hit, source: "local_browser" }, storage: "local_browser" };
+  }
   try {
     const session = await requestJson<DraftSessionDetail>(`/api/sessions/${encodeURIComponent(id)}`);
-    return { session, storage: "neon_postgres" };
+    return { session: { ...session, source: "neon_postgres" }, storage: "neon_postgres" };
   } catch (err) {
     if (!shouldFallbackToLocal(err)) throw err;
     const hit = readLocalSessions().find((item) => item.id === id);
     if (!hit) {
       throw new Error("Saved draft session was not found.");
     }
-    return { session: hit, storage: "local_browser" };
+    return { session: { ...hit, source: "local_browser" }, storage: "local_browser" };
   }
 }
 
@@ -353,6 +369,12 @@ export async function saveDraftSession(
     const game = getCurrentGame(input.state);
     const now = new Date().toISOString();
     const id = generateId();
+    const existing = readLocalSessions();
+    if (existing.length >= MAX_LOCAL_SESSIONS) {
+      throw new Error(
+        `Local browser draft limit reached (${MAX_LOCAL_SESSIONS} max). Delete an older local draft before saving.`,
+      );
+    }
     const detail: DraftSessionDetail = {
       id,
       title,
@@ -365,11 +387,12 @@ export async function saveDraftSession(
       fearlessLockoutCount: input.state.fearlessLockouts.length,
       seriesCompleted: input.state.completed,
       readOnly: false,
+      source: "local_browser",
       createdAt: now,
       updatedAt: now,
       state: input.state,
     };
-    const next = [detail, ...readLocalSessions()].slice(0, MAX_LOCAL_SESSIONS);
+    const next = [detail, ...existing];
     try {
       writeLocalSessions(next);
     } catch (storageErr) {
@@ -389,11 +412,25 @@ export async function saveDraftSession(
 
 export async function deleteDraftSession(
   id: string,
+  source?: "neon_postgres" | "local_browser",
 ): Promise<{
   deleted: boolean;
   storage: SessionStorageMode;
   fallbackReason?: SessionFallbackReason;
 }> {
+  if (source === "local_browser") {
+    const existing = readLocalSessions();
+    const filtered = existing.filter((item) => item.id !== id);
+    try {
+      writeLocalSessions(filtered);
+    } catch {
+      throw new Error("Unable to update saved drafts in browser storage.");
+    }
+    return {
+      deleted: filtered.length < existing.length,
+      storage: "local_browser",
+    };
+  }
   try {
     const res = await requestJson<{ deleted: boolean; id: string }>(
       `/api/sessions/${encodeURIComponent(id)}`,

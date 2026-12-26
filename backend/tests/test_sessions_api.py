@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from c9_draftnexus.api.app import create_app
 from c9_draftnexus.api.routes import build_instant_demo_state
+from c9_draftnexus.config import Settings
 from c9_draftnexus.db.neon import (
     PUBLIC_DEMO_WORKSPACE,
     DeleteOutcome,
@@ -176,6 +177,7 @@ def test_sessions_crud_workspace_isolation_and_validation() -> None:
         assert client.get("/api/sessions?limit=51").status_code == 400
         assert client.get("/api/sessions?limit=abc").status_code == 400
         assert client.get("/api/sessions?limit=10abc").status_code == 400
+        assert client.get(f"/api/sessions?limit={'9' * 5000}").status_code == 400
 
         created = client.post(
             "/api/sessions",
@@ -261,6 +263,27 @@ def test_sessions_crud_workspace_isolation_and_validation() -> None:
             == 422
         )
 
+        empty_pool_state = demo_state.model_dump()
+        empty_pool_state["championPool"].append("")
+        assert (
+            client.post(
+                "/api/sessions",
+                headers={"X-Workspace-Id": WS_A},
+                json={"title": "Empty pool", "coachNotes": "", "patchWindow": "14.24", "state": empty_pool_state},
+            ).status_code
+            == 422
+        )
+
+        malformed_oversized = "{" + ("x" * 140_000)
+        assert (
+            client.post(
+                "/api/sessions",
+                headers={"X-Workspace-Id": WS_A, "Content-Type": "application/json"},
+                content=malformed_oversized,
+            ).status_code
+            == 413
+        )
+
         oversized = json.dumps({"title": "Big", "coachNotes": "x" * 140_000, "state": demo_state.model_dump()})
         assert (
             client.post(
@@ -290,7 +313,9 @@ def test_sessions_crud_workspace_isolation_and_validation() -> None:
         assert client.delete("/api/sessions/not-a-uuid", headers={"X-Workspace-Id": WS_A}).status_code == 400
 
         upper_id = sid.upper()
-        deleted = client.delete(f"/api/sessions/{upper_id}", headers={"X-Workspace-Id": WS_A})
+        assert client.get(f"/api/sessions/{upper_id}", headers={"X-Workspace-Id": WS_A}).status_code == 400
+        assert client.delete(f"/api/sessions/{upper_id}", headers={"X-Workspace-Id": WS_A}).status_code == 400
+        deleted = client.delete(f"/api/sessions/{sid}", headers={"X-Workspace-Id": WS_A})
         assert deleted.status_code == 200
         assert deleted.json() == {"deleted": True, "id": sid}
         assert client.delete(f"/api/sessions/{sid}", headers={"X-Workspace-Id": WS_A}).status_code == 404
@@ -312,13 +337,23 @@ def test_sessions_return_503_when_database_unconfigured() -> None:
         assert client.delete(f"/api/sessions/{uuid.uuid4()}", headers={"X-Workspace-Id": WS_A}).status_code == 503
 
 
-def test_neon_repository_helpers_and_integrity_checks() -> None:
+def test_neon_repository_helpers_and_integrity_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("C9_DATABASE_URL", "")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost/db")
+    cfg = Settings(_env_file=None)
+    assert cfg.effective_database_url == "postgresql://user:pass@localhost/db"
+    monkeypatch.setenv("C9_DATABASE_URL", "postgresql://override:pass@localhost/db2")
+    cfg_override = Settings(_env_file=None)
+    assert cfg_override.effective_database_url == "postgresql://override:pass@localhost/db2"
+
     bad_repo = NeonDraftSessionRepository("http://not-postgres.example/db")
     assert bad_repo.is_configured is False
     assert bad_repo.provider == "none"
 
     with pytest.raises(ValueError, match="Invalid session UUID."):
         _parse_uuid(DEMO_ID.replace("-", ""))
+    with pytest.raises(ValueError, match="Invalid session UUID."):
+        _parse_uuid(DEMO_ID.upper())
 
     with pytest.raises(TypeError):
         _as_int(True)

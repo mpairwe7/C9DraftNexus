@@ -117,6 +117,19 @@ export function assertSeriesInvariants(state: DraftSeriesState): readonly string
     } else if (game.winnerTeamId !== null) {
       violations.push(`Incomplete Game ${game.gameNumber} must have winnerTeamId=null.`);
     }
+    if (game.completed && gIdx !== completedGameCount - 1) {
+      violations.push(`Completed Game ${game.gameNumber} cannot appear after an incomplete game.`);
+    }
+  }
+
+  const expectedComplete = Math.max(state.teamAWins, state.teamBWins) === 3;
+  const expectedGameCount = expectedComplete ? completedGameCount : completedGameCount + 1;
+  if (state.games.length !== expectedGameCount) {
+    violations.push(`Expected ${expectedGameCount} games for ${completedGameCount} completed games, got ${state.games.length}.`);
+  }
+  const expectedIndex = expectedComplete ? completedGameCount - 1 : completedGameCount;
+  if (state.currentGameIndex !== expectedIndex) {
+    violations.push(`Expected currentGameIndex ${expectedIndex}, got ${state.currentGameIndex}.`);
   }
 
   if (state.teamAWins !== countedAWins || state.teamBWins !== countedBWins) {
@@ -164,7 +177,6 @@ export function assertSeriesInvariants(state: DraftSeriesState): readonly string
     }
   }
 
-  const expectedComplete = Math.max(state.teamAWins, state.teamBWins) === 3;
   if (state.completed !== expectedComplete) {
     violations.push(`Series completed=${String(state.completed)} disagrees with score ${state.teamAWins}-${state.teamBWins}.`);
   }

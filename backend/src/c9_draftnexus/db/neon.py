@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 SCHEMA_PATH = Path(__file__).resolve().parents[3] / "sql" / "001_draft_sessions.sql"
 PUBLIC_DEMO_WORKSPACE = "public-demo"
 MAX_SESSIONS_PER_WORKSPACE = 50
-UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 DeleteOutcome = Literal["deleted", "not_found", "forbidden"]
 
 

@@ -105,11 +105,13 @@ export function SavedSessionsPanel({
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (saving) return;
-    const resolvedTitle = (title.trim() || defaultTitle).slice(0, 120);
-    const saved = await onSave(resolvedTitle, coachNotes.trim().slice(0, 2000));
+    const submittedTitle = title;
+    const submittedNotes = coachNotes;
+    const resolvedTitle = (submittedTitle.trim() || defaultTitle).slice(0, 120);
+    const saved = await onSave(resolvedTitle, submittedNotes.trim().slice(0, 2000));
     if (saved) {
-      setTitle("");
-      setCoachNotes("");
+      setTitle((curr) => (curr === submittedTitle ? "" : curr));
+      setCoachNotes((curr) => (curr === submittedNotes ? "" : curr));
     }
   }
 
@@ -211,6 +213,7 @@ export function SavedSessionsPanel({
               placeholder={`Default: ${defaultTitle}`}
               maxLength={120}
               value={title}
+              disabled={saving}
               aria-invalid={Boolean(errorMessage)}
               aria-describedby={describedBy}
               onChange={(e) => setTitle(e.target.value)}
@@ -227,6 +230,7 @@ export function SavedSessionsPanel({
               placeholder="Optional ban rationale, flex options, or adaptation notes"
               maxLength={2000}
               value={coachNotes}
+              disabled={saving}
               aria-invalid={Boolean(errorMessage)}
               aria-describedby={describedBy}
               onChange={(e) => setCoachNotes(e.target.value)}
@@ -295,6 +299,11 @@ export function SavedSessionsPanel({
                         <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-line-strong bg-elevated px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
                           <Lock className="h-2.5 w-2.5" aria-hidden="true" />
                           Demo
+                        </span>
+                      ) : storage === "neon_postgres" && session.source === "local_browser" ? (
+                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-warn/45 bg-warn/12 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                          <HardDrive className="h-2.5 w-2.5" aria-hidden="true" />
+                          Local
                         </span>
                       ) : null}
                     </div>

@@ -258,8 +258,13 @@ export function App() {
   });
 
   const deleteSessionMutation = useMutation({
-    mutationFn: deleteDraftSession,
-    onSuccess: () => {
+    mutationFn: ({ id, source }: { id: string; source?: "neon_postgres" | "local_browser" }) =>
+      deleteDraftSession(id, source),
+    onSuccess: (res) => {
+      if (!res.deleted) {
+        setSessionError("Draft session was not deleted while offline. Retry when reconnected.");
+        return;
+      }
       setSessionError(null);
       useDraftStore.getState().announce("Deleted saved draft session.");
       void queryClient.invalidateQueries({ queryKey: ["saved-sessions"] });
@@ -284,11 +289,17 @@ export function App() {
 
   const handleLoadSession = useCallback(async (id: string) => {
     const seq = ++loadSeqRef.current;
+    const seriesAtStart = useDraftStore.getState().series;
+    const source = sessionsQuery.data?.sessions.find((s) => s.id === id)?.source;
     setSessionError(null);
     setLoadingSessionId(id);
     try {
-      const res = await getDraftSession(id);
+      const res = await getDraftSession(id, source);
       if (seq !== loadSeqRef.current) return;
+      if (useDraftStore.getState().series !== seriesAtStart) {
+        setSessionError("Load cancelled because the active draft changed while loading.");
+        return;
+      }
       const loadErr = useDraftStore.getState().loadSavedSession(res.session);
       if (loadErr) {
         setSessionError(loadErr);
@@ -301,13 +312,14 @@ export function App() {
         setLoadingSessionId(null);
       }
     }
-  }, []);
+  }, [sessionsQuery.data]);
 
   const handleDeleteSession = useCallback(
     (id: string) => {
-      deleteSessionMutation.mutate(id);
+      const source = sessionsQuery.data?.sessions.find((s) => s.id === id)?.source;
+      deleteSessionMutation.mutate({ id, source });
     },
-    [deleteSessionMutation],
+    [deleteSessionMutation, sessionsQuery.data],
   );
 
   const handleRefreshSessions = useCallback(() => {
@@ -763,7 +775,7 @@ export function App() {
                   loading={sessionsQuery.isFetching}
                   saving={saveSessionMutation.isPending}
                   loadingId={loadingSessionId}
-                  deletingId={deleteSessionMutation.isPending ? (deleteSessionMutation.variables ?? null) : null}
+                  deletingId={deleteSessionMutation.isPending ? (deleteSessionMutation.variables?.id ?? null) : null}
                   errorMessage={
                     sessionError ??
                     (sessionsQuery.error instanceof Error
