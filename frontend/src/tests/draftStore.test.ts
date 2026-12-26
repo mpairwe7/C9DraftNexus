@@ -72,7 +72,7 @@ describe("draftStore", () => {
     expect(useDraftStore.getState().lastError).toBeNull();
   });
 
-  it("rejects unsupported opponents, teamAId, mismatched opponentId, and patch windows in loadSavedSession without mutating state", () => {
+  it("rejects unsupported opponents, teamAId, mismatched opponentId, and empty patchWindow in loadSavedSession without mutating state", () => {
     useDraftStore.getState().loadInstantDemo();
     const before = useDraftStore.getState();
     const baseState = before.series;
@@ -95,13 +95,24 @@ describe("draftStore", () => {
     });
     expect(useDraftStore.getState().loadSavedSession(mismatchedOpp)).toContain("opponent mismatch");
 
-    const badPatch = makeSession({ patchWindow: "99.99" });
-    expect(useDraftStore.getState().loadSavedSession(badPatch)).toContain('unsupported patch window "99.99"');
+    const emptyPatch = makeSession({ patchWindow: "   " });
+    expect(useDraftStore.getState().loadSavedSession(emptyPatch)).toContain("patch window is empty");
 
     const after = useDraftStore.getState();
     expect(after.series).toBe(before.series);
     expect(after.opponentId).toBe(before.opponentId);
     expect(after.patchWindow).toBe(before.patchWindow);
+  });
+
+  it("restores already-persisted sessions with legacy/unknown patchWindow using 14.22-14.24 fallback notice", () => {
+    useDraftStore.getState().loadInstantDemo();
+    const legacy = makeSession({ title: "Legacy Patch Draft", opponentId: "FLY", patchWindow: "14.25" });
+    expect(useDraftStore.getState().loadSavedSession(legacy)).toBeNull();
+    const after = useDraftStore.getState();
+    expect(after.opponentId).toBe("FLY");
+    expect(after.patchWindow).toBe("14.22-14.24");
+    expect(after.demoBanner).toContain('patch "14.25" unavailable in catalog; using 14.22-14.24');
+    expect(after.lastAnnouncement).toContain('patch "14.25" unavailable in catalog; using 14.22-14.24');
   });
 
   it("accepts allowlisted saved sessions and resets viewedGameIndex", () => {

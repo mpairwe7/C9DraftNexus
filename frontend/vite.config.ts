@@ -32,8 +32,8 @@ function vercelCspGuardPlugin(env: Record<string, string>): Plugin {
       if (cspHeaders.length === 0 || !cspHeaders.every((csp) => isApiBaseAllowedByCsp(apiBase, csp))) {
         this.error(
           `VITE_API_BASE_URL "${apiBase}" is blocked by vercel.json Content-Security-Policy connect-src. ` +
-            "Add a same-origin rewrite in vercel.json (recommended, keeps connect-src 'self'), " +
-            "add the API origin to vercel.json connect-src and backend C9_CORS_ORIGINS, " +
+            "Add a same-origin /api/* rewrite in vercel.json and leave VITE_API_BASE_URL unset " +
+            "(recommended; preserves connect-src 'self' and CI Invariant #7), " +
             "or set VITE_SKIP_VERCEL_CSP_CHECK=1 for non-Vercel deployments.",
         );
       }

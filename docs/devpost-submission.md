@@ -27,8 +27,8 @@ Full Bo5 Fearless Draft transforms pro League of Legends preparation: coaches ca
 - **3-Layer WCAG 2.2 AA Design System**: Synchronized `dark`, `light`, and `high-contrast` themes (`100` tokens verified across all `25` keys in `tokens.ts` and `index.css`, `0` raw hex literals in `13` TSX files), `Comfortable`/`Compact` density, mobile bottom quick-nav, and `44px` coarse-pointer targets.
 
 ## How We Built It
-- **Frontend**: React 19, TypeScript, Vite 6.4, Tailwind CSS v4, Zustand 5, TanStack Query 5, Recharts 3.11, Lucide icons, split bundles (entry chunk `132.55 kB`, largest chunk `482.13 kB`, zero `>500 kB` warnings).
-- **Serverless & Persistence**: Vercel Hono service (`services/sessions-api`, `@neondatabase/serverless`, `esbuild` `31.2 KB` bundle) + Neon PostgreSQL (`14` named `CHECK` constraints, DDL parity enforced in CI).
+- **Frontend**: React 19, TypeScript, Vite 6.4, Tailwind CSS v4, Zustand 5, TanStack Query 5, Recharts 3.11, Lucide icons, split bundles (entry chunk `132.99 kB`, largest chunk `482.13 kB`, zero `>500 kB` warnings).
+- **Serverless & Persistence**: Vercel Hono service (`services/sessions-api`, `@neondatabase/serverless`, `esbuild` `31.9 KB` bundle) + Neon PostgreSQL (`14` named `CHECK` constraints, DDL parity enforced in CI).
 - **Backend**: Python 3.13, FastAPI, DuckDB (`threading.Lock()` + 128-entry LRU cache), `scikit-learn` (`LogisticRegression(alpha=1.0)` + 5-fold CV Brier score), `psycopg[binary]`, `zstandard`, Pydantic v2, streaming ASGI `128 KB` body cap on `POST /api/sessions`.
 - **Security & CI**: `pnpm audit` reports `0` known vulnerabilities, HTTP security headers with `connect-src 'self'` in `vercel.json`, build-time `VITE_API_BASE_URL` CSP guard in `frontend/vite.config.ts`, allowlist validation in `draftStore.ts`, React `ErrorBoundary`, OpenGraph/Twitter metadata + custom SVG favicon, and GitHub Actions CI running typechecks, unit/fuzz tests, `ruff`, TS/Python parity, 7 blast-radius invariants, and raw GRID data git guards.
 

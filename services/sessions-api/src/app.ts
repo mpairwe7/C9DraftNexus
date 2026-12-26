@@ -41,6 +41,9 @@ export const PUBLIC_DEMO_WORKSPACE = "public-demo";
 export const MAX_SESSIONS_PER_WORKSPACE = 50;
 export const MAX_BODY_BYTES = 131_072;
 
+const ALLOWED_LOL_OPPONENTS = new Set(["TL", "FLY", "T1", "GENG"]);
+const ALLOWED_PATCH_WINDOWS = new Set(["14.22-14.24", "14.24", "14.23", "14.22"]);
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WORKSPACE_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const DIGITS_RE = /^\d+$/;
@@ -486,6 +489,24 @@ export function createSessionsApp(getRunner: () => SqlBatchRunner | null) {
 
     if (!isSeriesState(body.state)) {
       return c.json({ detail: { message: "Invalid Fearless draft state payload." } }, 400);
+    }
+    if (body.state.teamAId !== "CLOUD9") {
+      return c.json(
+        { detail: { message: `Unsupported teamAId '${body.state.teamAId}'.` } },
+        400,
+      );
+    }
+    if (!ALLOWED_LOL_OPPONENTS.has(body.state.teamBId)) {
+      return c.json(
+        { detail: { message: `Unsupported opponent '${body.state.teamBId}'.` } },
+        400,
+      );
+    }
+    if (!ALLOWED_PATCH_WINDOWS.has(patchWindow)) {
+      return c.json(
+        { detail: { message: `Unsupported patchWindow '${patchWindow}'.` } },
+        400,
+      );
     }
 
     let violations: readonly string[];

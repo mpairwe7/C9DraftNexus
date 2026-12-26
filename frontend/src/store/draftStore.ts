@@ -286,13 +286,18 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
         `opponent mismatch ("${session.opponentId}" vs "${session.state.teamBId}").`,
       );
     }
-    if (!ALLOWED_PATCH_WINDOWS.has(session.patchWindow)) {
-      return fail("cannot be loaded", `unsupported patch window "${session.patchWindow}".`);
+    if (!session.patchWindow.trim()) {
+      return fail("cannot be loaded", "patch window is empty.");
     }
     const violations = assertSeriesInvariants(session.state);
     if (violations.length > 0) {
       return fail("failed Fearless validation", violations[0] ?? "invariant violation.");
     }
+    const hasCatalogPatch = ALLOWED_PATCH_WINDOWS.has(session.patchWindow);
+    const resolvedPatch = hasCatalogPatch ? session.patchWindow : "14.22-14.24";
+    const patchNote = hasCatalogPatch
+      ? ""
+      : ` (patch "${session.patchWindow}" unavailable in catalog; using 14.22-14.24)`;
     const capture = hasRecoverableState(prev.series)
       ? {
           label: "Loaded saved draft",
@@ -304,13 +309,13 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
     set({
       activeTitle: "LOL",
       opponentId: session.state.teamBId,
-      patchWindow: session.patchWindow,
+      patchWindow: resolvedPatch,
       series: session.state,
       viewedGameIndex: null,
       lastError: null,
       recoverySnapshot: capture,
-      demoBanner: `Loaded saved draft: ${session.title}`,
-      lastAnnouncement: `Loaded saved draft ${session.title}, Game ${getCurrentGame(session.state).gameNumber} against ${session.state.teamBId}.`,
+      demoBanner: `Loaded saved draft: ${session.title}${patchNote}`,
+      lastAnnouncement: `Loaded saved draft ${session.title}, Game ${getCurrentGame(session.state).gameNumber} against ${session.state.teamBId}${patchNote}.`,
       announcementSeq: prev.announcementSeq + 1,
     });
     return null;
