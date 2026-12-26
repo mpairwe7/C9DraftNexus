@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Side = Literal["BLUE", "RED"]
 ActionType = Literal["BAN", "PICK"]
@@ -11,55 +11,125 @@ ConfidenceTier = Literal["high", "medium", "low"]
 Role = Literal["TOP", "JNG", "MID", "BOT", "SUP"]
 
 
+def _reject_nul_str(value: object, *, field_name: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string.")
+    if "\x00" in value:
+        raise ValueError(f"{field_name} must not contain null bytes.")
+    return value
+
+
+def _reject_nul_list(values: object, *, field_name: str) -> object:
+    if isinstance(values, list):
+        for item in values:
+            if isinstance(item, str) and "\x00" in item:
+                raise ValueError(f"{field_name} must not contain null bytes.")
+    return values
+
+
 class DraftActionRecordModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     stepIndex: int = Field(ge=0, le=19)
     side: Side
-    teamId: str
+    teamId: str = Field(min_length=1, max_length=32)
     action: ActionType
-    championId: str
+    championId: str = Field(min_length=1, max_length=64)
+
+    @field_validator("teamId", "championId", mode="before")
+    @classmethod
+    def _validate_strings(cls, value: object) -> str:
+        return _reject_nul_str(value, field_name="field")
 
 
 class DraftGameStateModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     gameNumber: int = Field(ge=1, le=5)
-    blueTeamId: str
-    redTeamId: str
-    actions: list[DraftActionRecordModel]
-    blueBans: list[str]
-    redBans: list[str]
-    bluePicks: list[str]
-    redPicks: list[str]
-    winnerTeamId: str | None = None
+    blueTeamId: str = Field(min_length=1, max_length=32)
+    redTeamId: str = Field(min_length=1, max_length=32)
+    actions: list[DraftActionRecordModel] = Field(max_length=20)
+    blueBans: list[str] = Field(max_length=5)
+    redBans: list[str] = Field(max_length=5)
+    bluePicks: list[str] = Field(max_length=5)
+    redPicks: list[str] = Field(max_length=5)
+    winnerTeamId: str | None = Field(default=None, max_length=32)
     completed: bool = False
+
+    @field_validator("blueTeamId", "redTeamId", mode="before")
+    @classmethod
+    def _validate_team_ids(cls, value: object) -> str:
+        return _reject_nul_str(value, field_name="teamId")
+
+    @field_validator("winnerTeamId", mode="before")
+    @classmethod
+    def _validate_winner(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        return _reject_nul_str(value, field_name="winnerTeamId")
+
+    @field_validator("blueBans", "redBans", "bluePicks", "redPicks", mode="before")
+    @classmethod
+    def _validate_lists(cls, value: object) -> object:
+        checked = _reject_nul_list(value, field_name="game array")
+        if isinstance(checked, list):
+            for item in checked:
+                if not isinstance(item, str) or not (1 <= len(item) <= 64):
+                    raise ValueError("Champion ID entries must be 1 to 64 characters.")
+        return checked
 
 
 class FearlessLockoutEntryModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    championId: str
+    championId: str = Field(min_length=1, max_length=64)
     gameNumber: int = Field(ge=1, le=5)
-    pickedByTeamId: str
+    pickedByTeamId: str = Field(min_length=1, max_length=32)
     side: Side
+
+    @field_validator("championId", "pickedByTeamId", mode="before")
+    @classmethod
+    def _validate_strings(cls, value: object) -> str:
+        return _reject_nul_str(value, field_name="lockout field")
 
 
 class DraftSeriesStateModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    seriesId: str
+    seriesId: str = Field(min_length=1, max_length=120)
     format: Literal["BO5"] = "BO5"
-    teamAId: str
-    teamBId: str
+    teamAId: str = Field(min_length=1, max_length=32)
+    teamBId: str = Field(min_length=1, max_length=32)
     teamAWins: int = Field(ge=0, le=3)
     teamBWins: int = Field(ge=0, le=3)
-    games: list[DraftGameStateModel]
+    games: list[DraftGameStateModel] = Field(min_length=1, max_length=5)
     currentGameIndex: int = Field(ge=0, le=4)
-    fearlessLockouts: list[FearlessLockoutEntryModel]
-    championPool: list[str]
+    fearlessLockouts: list[FearlessLockoutEntryModel] = Field(max_length=50)
+    championPool: list[str] = Field(min_length=1, max_length=300)
     completed: bool = False
-    winnerTeamId: str | None = None
+    winnerTeamId: str | None = Field(default=None, max_length=32)
+
+    @field_validator("seriesId", "teamAId", "teamBId", mode="before")
+    @classmethod
+    def _validate_series_strings(cls, value: object) -> str:
+        return _reject_nul_str(value, field_name="series field")
+
+    @field_validator("winnerTeamId", mode="before")
+    @classmethod
+    def _validate_series_winner(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        return _reject_nul_str(value, field_name="winnerTeamId")
+
+    @field_validator("championPool", mode="before")
+    @classmethod
+    def _validate_pool(cls, value: object) -> object:
+        checked = _reject_nul_list(value, field_name="championPool")
+        if isinstance(checked, list):
+            for item in checked:
+                if not isinstance(item, str) or not (1 <= len(item) <= 64):
+                    raise ValueError("Champion ID entries must be 1 to 64 characters.")
+        return checked
 
 
 class ChampionMetaModel(BaseModel):
@@ -294,3 +364,47 @@ class DemoBootstrapResponse(BaseModel):
     initialSimulation: SimulateResponse
     dataSource: Literal["live_duckdb"] = "live_duckdb"
     gridMode: str
+
+
+class SaveDraftSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=120)
+    coachNotes: str = Field(default="", max_length=2000)
+    patchWindow: str = Field(default="14.22-14.24", min_length=1, max_length=32)
+    state: DraftSeriesStateModel
+
+    @field_validator("title", "coachNotes", "patchWindow", mode="before")
+    @classmethod
+    def _clean_text(cls, value: object) -> str:
+        return _reject_nul_str(value, field_name="field").strip()
+
+
+class DraftSessionSummary(BaseModel):
+    id: str
+    title: str
+    opponentId: str
+    patchWindow: str
+    coachNotes: str
+    gameNumber: int
+    teamAWins: int
+    teamBWins: int
+    fearlessLockoutCount: int
+    seriesCompleted: bool
+    readOnly: bool = False
+    createdAt: str
+    updatedAt: str
+
+
+class DraftSessionDetail(DraftSessionSummary):
+    state: DraftSeriesStateModel
+
+
+class DraftSessionListResponse(BaseModel):
+    sessions: list[DraftSessionSummary]
+    storage: Literal["neon_postgres"] = "neon_postgres"
+
+
+class DeleteDraftSessionResponse(BaseModel):
+    deleted: bool
+    id: str

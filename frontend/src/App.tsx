@@ -1,5 +1,5 @@
 import { applyDraftAction, getCurrentGame, getNextStep } from "@c9/draft-engine";
-import { useIsFetching, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Check,
@@ -18,6 +18,12 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { useShallow } from "zustand/react/shallow";
 import { exportCoachBrief } from "./api/client.ts";
 import { computeSnapshotRecommendations } from "./api/demoSnapshot.ts";
+import {
+  deleteDraftSession,
+  getDraftSession,
+  listDraftSessions,
+  saveDraftSession,
+} from "./api/sessions.ts";
 import type { ExportBriefResponse } from "./api/types.ts";
 import { ChampionPoolGrid } from "./components/ChampionPoolGrid.tsx";
 import { DraftBoard } from "./components/DraftBoard.tsx";
@@ -25,6 +31,7 @@ import { DraftMomentumChart } from "./components/DraftMomentumChart.tsx";
 import { FearlessVault } from "./components/FearlessVault.tsx";
 import { HeaderBar } from "./components/HeaderBar.tsx";
 import { RecommendationsPanel } from "./components/RecommendationsPanel.tsx";
+import { SavedSessionsPanel } from "./components/SavedSessionsPanel.tsx";
 import { ScoutingMatrix } from "./components/ScoutingMatrix.tsx";
 import { SeriesSimulator } from "./components/SeriesSimulator.tsx";
 import { THEME_LABELS, type MobilePane, type ThemeMode } from "./design/tokens.ts";
@@ -94,6 +101,7 @@ export function App() {
       swapSides: s.swapSides,
       completeGame: s.completeGame,
       loadInstantDemo: s.loadInstantDemo,
+      loadSavedSession: s.loadSavedSession,
       resetSeries: s.resetSeries,
       restoreRecoverySnapshot: s.restoreRecoverySnapshot,
       dismissRecoverySnapshot: s.dismissRecoverySnapshot,
@@ -127,9 +135,12 @@ export function App() {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const exportSeqRef = useRef(0);
+  const loadSeqRef = useRef(0);
   const settingsRef = useRef<HTMLElement | null>(null);
   const isLol = draft.activeTitle === "LOL";
   const currentGame = getCurrentGame(draft.series);
@@ -223,6 +234,98 @@ export function App() {
     !isLol,
   );
   const simQuery = useSimulationQuery(draft.series, draft.patchWindow, simSeed, isLol);
+  const sessionsQuery = useQuery({
+    queryKey: ["saved-sessions"],
+    queryFn: listDraftSessions,
+    staleTime: 15_000,
+    enabled: isLol,
+  });
+
+  const saveSessionMutation = useMutation({
+    mutationFn: saveDraftSession,
+    onSuccess: (res) => {
+      setSessionError(null);
+      useDraftStore
+        .getState()
+        .announce(
+          `Saved "${res.session.title}" to ${res.storage === "neon_postgres" ? "Neon Postgres" : "local browser storage"}.`,
+        );
+      void queryClient.invalidateQueries({ queryKey: ["saved-sessions"] });
+    },
+    onError: (err) => {
+      setSessionError(err instanceof Error ? err.message : "Failed to save draft session.");
+    },
+  });
+
+  const deleteSessionMutation = useMutation({
+    mutationFn: ({ id, source }: { id: string; source?: "neon_postgres" | "local_browser" }) =>
+      deleteDraftSession(id, source),
+    onSuccess: (res) => {
+      if (!res.deleted) {
+        setSessionError("Draft session was not deleted while offline. Retry when reconnected.");
+        return;
+      }
+      setSessionError(null);
+      useDraftStore.getState().announce("Deleted saved draft session.");
+      void queryClient.invalidateQueries({ queryKey: ["saved-sessions"] });
+    },
+    onError: (err) => {
+      setSessionError(err instanceof Error ? err.message : "Failed to delete draft session.");
+    },
+  });
+
+  const handleSaveSession = useCallback(
+    async (title: string, coachNotes: string): Promise<boolean> => {
+      const { series, patchWindow } = useDraftStore.getState();
+      try {
+        await saveSessionMutation.mutateAsync({ title, coachNotes, patchWindow, state: series });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [saveSessionMutation],
+  );
+
+  const handleLoadSession = useCallback(async (id: string) => {
+    const seq = ++loadSeqRef.current;
+    const seriesAtStart = useDraftStore.getState().series;
+    const source = sessionsQuery.data?.sessions.find((s) => s.id === id)?.source;
+    setSessionError(null);
+    setLoadingSessionId(id);
+    try {
+      const res = await getDraftSession(id, source);
+      if (seq !== loadSeqRef.current) return;
+      if (useDraftStore.getState().series !== seriesAtStart) {
+        setSessionError("Load cancelled because the active draft changed while loading.");
+        return;
+      }
+      const loadErr = useDraftStore.getState().loadSavedSession(res.session);
+      if (loadErr) {
+        setSessionError(loadErr);
+      }
+    } catch (err) {
+      if (seq !== loadSeqRef.current) return;
+      setSessionError(err instanceof Error ? err.message : "Failed to load saved draft.");
+    } finally {
+      if (seq === loadSeqRef.current) {
+        setLoadingSessionId(null);
+      }
+    }
+  }, [sessionsQuery.data]);
+
+  const handleDeleteSession = useCallback(
+    (id: string) => {
+      const source = sessionsQuery.data?.sessions.find((s) => s.id === id)?.source;
+      deleteSessionMutation.mutate({ id, source });
+    },
+    [deleteSessionMutation, sessionsQuery.data],
+  );
+
+  const handleRefreshSessions = useCallback(() => {
+    setSessionError(null);
+    void queryClient.invalidateQueries({ queryKey: ["saved-sessions"] });
+  }, [queryClient]);
 
   const handleRerunSim = useCallback(() => {
     setSimSeed((prev) => prev + 1);
@@ -654,6 +757,38 @@ export function App() {
                   data={simQuery.data?.data ?? null}
                   loading={simQuery.isFetching}
                   onRerun={handleRerunSim}
+                />
+              </div>
+              <div className={paneClass("vault", "order-8 xl:order-none")}>
+                <SavedSessionsPanel
+                  series={draft.series}
+                  patchWindow={draft.patchWindow}
+                  sessions={sessionsQuery.data?.sessions ?? []}
+                  storage={
+                    sessionsQuery.isLoading
+                      ? "connecting"
+                      : sessionsQuery.isError
+                        ? "unavailable"
+                        : (sessionsQuery.data?.storage ?? "connecting")
+                  }
+                  fallbackReason={sessionsQuery.data?.fallbackReason}
+                  loading={sessionsQuery.isFetching}
+                  saving={saveSessionMutation.isPending}
+                  loadingId={loadingSessionId}
+                  deletingId={deleteSessionMutation.isPending ? (deleteSessionMutation.variables?.id ?? null) : null}
+                  errorMessage={
+                    sessionError ??
+                    (sessionsQuery.error instanceof Error
+                      ? sessionsQuery.error.message
+                      : sessionsQuery.isError
+                        ? "Unable to load saved draft sessions."
+                        : null)
+                  }
+                  onRefresh={handleRefreshSessions}
+                  onSave={handleSaveSession}
+                  onLoad={handleLoadSession}
+                  onDelete={handleDeleteSession}
+                  onAnnounce={draft.announce}
                 />
               </div>
             </div>

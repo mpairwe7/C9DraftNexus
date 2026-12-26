@@ -20,7 +20,9 @@ GRID-powered scouting and 20-step Bo5 Fearless draft workstation for Cloud9 Leag
 ```text
 C9DraftNexus/
 ├── packages/draft-engine/      # Pure TS deterministic Bo5 Fearless state machine
+├── services/sessions-api/      # Vercel Hono serverless API backed by Neon PostgreSQL
 ├── backend/                    # FastAPI, Python mirror, streaming ETL, DuckDB, scikit-learn
+│   ├── sql/                    # Idempotent Neon PostgreSQL schema (001_draft_sessions.sql)
 │   └── data/aggregates/        # Precomputed Parquet files (raw .jsonl.zst never committed)
 ├── frontend/                   # React 19 + Vite + Tailwind v4 + Zustand + TanStack Query + Recharts
 ├── shared/fixtures/            # Canonical TS/Python parity test vectors
@@ -42,12 +44,21 @@ pnpm install
 uv sync --directory backend
 ```
 
-### 2. Optional: Regenerate Local Demo Archives & Parquet Aggregates
+### 2. Optional: Connect Neon PostgreSQL (Saved Bo5 Draft Sessions)
+Draft recommendations and scouting run zero-config without any database. To enable persistent saved Bo5 draft sessions and coach notes within the same browser workspace via **Neon PostgreSQL** (copy/share `localStorage["c9-dn-workspace-id"]` if you want to access the same workspace on another browser):
+```bash
+# Link an existing Neon project (or provision via `vercel integration add neon` for Vercel-managed orgs)
+neon link --project-id <YOUR_NEON_PROJECT_ID> --no-config -y
+neon env pull -e DATABASE_URL -e DATABASE_URL_UNPOOLED --file .env
+```
+The FastAPI backend (`psycopg[binary]`) and Vercel Hono serverless service (`services/sessions-api`, `@neondatabase/serverless`) keep their DDL synchronized with [`backend/sql/001_draft_sessions.sql`](backend/sql/001_draft_sessions.sql) (enforced by `scripts/prove_blast_radius.py`) and lazily initialize the table if absent when `DATABASE_URL` is configured. Sessions are scoped per browser via the `X-Workspace-Id` header (`50` max per workspace, `128 KB` body limit) alongside a shared read-only `public-demo` showcase row, and gracefully fall back to browser `localStorage` when the database is unconfigured or `/api/sessions` is unreachable. For private multi-team deployments, replace header-based workspace scoping with authenticated sessions and PostgreSQL Row-Level Security (RLS).
+
+### 3. Optional: Regenerate Local Demo Archives & Parquet Aggregates
 ```bash
 uv run --directory backend python -m c9_draftnexus.etl.cli --generate-demo
 ```
 
-### 3. Run Backend & Frontend
+### 4. Run Backend & Frontend
 ```bash
 # Terminal 1 — FastAPI backend (http://127.0.0.1:8000)
 uv run --directory backend uvicorn c9_draftnexus.api.app:app --reload --host 127.0.0.1 --port 8000
@@ -58,7 +69,7 @@ pnpm --filter @c9/frontend dev
 
 Or run the committed JetBrains configurations (`Backend FastAPI`, `Frontend Vite`, `ETL Ingest Sample`, `Tests Backend Pytest`, `Tests Frontend Vitest`).
 
-### 4. Verify Everything
+### 5. Verify Everything
 ```bash
 bash scripts/verify_all.sh
 uv run --directory backend python ../scripts/prove_blast_radius.py

@@ -493,6 +493,10 @@ def assert_series_invariants(state: DraftSeriesState) -> list[str]:
     violations: list[str] = []
     pool = set(state.champion_pool)
 
+    if not state.team_a_id.strip() or not state.team_b_id.strip():
+        violations.append("Series team IDs must be non-empty.")
+    if state.team_a_id == state.team_b_id:
+        violations.append("Series team_a_id and team_b_id must be distinct.")
     if not (1 <= len(state.games) <= 5):
         violations.append(f"Expected 1..5 games in Bo5, got {len(state.games)}.")
     if not (0 <= state.current_game_index < len(state.games)):
@@ -557,6 +561,20 @@ def assert_series_invariants(state: DraftSeriesState) -> list[str]:
                     expected_lockouts_meta[action.champion_id] = (game.game_number, action.team_id, action.side)
         elif game.winner_team_id is not None:
             violations.append(f"Incomplete Game {game.game_number} must have winner_team_id=None.")
+        if game.completed and g_idx != completed_games - 1:
+            violations.append(f"Completed Game {game.game_number} cannot appear after an incomplete game.")
+
+    expected_complete = max(state.team_a_wins, state.team_b_wins) == 3
+    expected_game_count = completed_games if expected_complete else completed_games + 1
+    if len(state.games) != expected_game_count:
+        violations.append(
+            f"Expected {expected_game_count} games for {completed_games} completed games, got {len(state.games)}."
+        )
+    expected_index = completed_games - 1 if expected_complete else completed_games
+    if state.current_game_index != expected_index:
+        violations.append(
+            f"Expected current_game_index {expected_index}, got {state.current_game_index}."
+        )
 
     if (state.team_a_wins, state.team_b_wins) != (counted_a, counted_b):
         violations.append(
@@ -578,7 +596,6 @@ def assert_series_invariants(state: DraftSeriesState) -> list[str]:
             ):
                 violations.append(f"Fearless lockout metadata mismatch for '{entry.champion_id}'.")
 
-    expected_complete = max(state.team_a_wins, state.team_b_wins) == 3
     if state.completed != expected_complete:
         violations.append(f"Series completed={state.completed} disagrees with score.")
     if state.completed:

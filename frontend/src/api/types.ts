@@ -245,3 +245,40 @@ export interface DemoSnapshotPayload {
   dataSource: "snapshot";
   gridMode: string;
 }
+
+export type SessionStorageMode = "neon_postgres" | "local_browser" | "connecting" | "unavailable";
+export type SessionFallbackReason = "unconfigured" | "unreachable";
+
+export interface DraftSessionSummary {
+  id: string;
+  title: string;
+  opponentId: string;
+  patchWindow: string;
+  coachNotes: string;
+  gameNumber: number;
+  teamAWins: number;
+  teamBWins: number;
+  fearlessLockoutCount: number;
+  seriesCompleted: boolean;
+  readOnly?: boolean;
+  source?: "neon_postgres" | "local_browser";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DraftSessionDetail extends DraftSessionSummary {
+  state: DraftSeriesState;
+}
+
+export interface DraftSessionListResult {
+  sessions: DraftSessionSummary[];
+  storage: SessionStorageMode;
+  fallbackReason?: SessionFallbackReason;
+}
+
+export interface SaveDraftSessionInput {
+  title: string;
+  coachNotes: string;
+  patchWindow: string;
+  state: DraftSeriesState;
+}
