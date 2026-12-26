@@ -336,10 +336,25 @@
     --color-ink: #0f172a;
     --color-ink-muted: #334155;
     --color-ink-subtle: #475569;
+    --color-c9: #0369a1;
+    --color-red-side: #be123c;
+    --color-positive: #047857;
+    --color-warn: #b45309;
   }
 
   [data-print="hide"] {
     display: none !important;
+  }
+
+  [data-print="expand"] {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .recharts-text,
+  .recharts-legend-item-text {
+    fill: #0f172a !important;
+    color: #0f172a !important;
   }
 
   html,

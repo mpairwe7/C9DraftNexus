@@ -57,6 +57,7 @@ export interface DraftStore {
   valorantMap: string;
   patchWindow: string;
   scoutingSide: "BLUE" | "RED" | "ALL";
+  viewedGameIndex: number | null;
   lastError: DraftError | null;
   dataSource: DataSourceMode;
   lastLatencyMs: number | null;
@@ -81,6 +82,7 @@ export interface DraftStore {
   setValorantMap: (mapName: string) => void;
   setPatchWindow: (patchWindow: string) => void;
   setScoutingSide: (side: "BLUE" | "RED" | "ALL") => void;
+  setViewedGameIndex: (index: number | null) => void;
   setTelemetry: (source: DataSourceMode, latencyMs: number) => void;
   announce: (message: string) => void;
   clearError: () => void;
@@ -94,6 +96,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
   valorantMap: "Ascent",
   patchWindow: "14.22-14.24",
   scoutingSide: "ALL",
+  viewedGameIndex: null,
   lastError: null,
   dataSource: "snapshot",
   lastLatencyMs: null,
@@ -104,6 +107,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
 
   applyAction: (championId) => {
     const prev = get();
+    if (prev.viewedGameIndex !== null) return;
     const res = applyDraftAction(prev.series, championId);
     if (!res.ok) {
       set({
@@ -118,6 +122,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
     const label = CHAMP_NAMES.get(championId) ?? championId;
     set({
       series: res.value,
+      viewedGameIndex: null,
       lastError: null,
       demoBanner: null,
       recoverySnapshot: null,
@@ -130,6 +135,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
 
   applySeriesBatch: (nextSeries, label) => {
     const prev = get();
+    if (prev.viewedGameIndex !== null) return;
     const game = getCurrentGame(nextSeries);
     set({
       recoverySnapshot: {
@@ -148,6 +154,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
 
   undo: () => {
     const prev = get();
+    if (prev.viewedGameIndex !== null) return;
     const res = undoLastAction(prev.series);
     if (!res.ok) {
       set({
@@ -160,6 +167,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
     const game = getCurrentGame(res.value);
     set({
       series: res.value,
+      viewedGameIndex: null,
       lastError: null,
       recoverySnapshot: null,
       lastAnnouncement: `Undid last action. Step ${Math.min(game.actions.length + 1, 20)} of 20.`,
@@ -169,6 +177,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
 
   swapSides: () => {
     const prev = get();
+    if (prev.viewedGameIndex !== null) return;
     const res = swapCurrentGameSides(prev.series);
     if (!res.ok) {
       set({
@@ -181,6 +190,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
     const game = getCurrentGame(res.value);
     set({
       series: res.value,
+      viewedGameIndex: null,
       lastError: null,
       recoverySnapshot: null,
       lastAnnouncement: `Sides swapped. ${game.blueTeamId} on Blue, ${game.redTeamId} on Red.`,
@@ -190,6 +200,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
 
   completeGame: (winnerTeamId) => {
     const prev = get();
+    if (prev.viewedGameIndex !== null) return;
     const res = recordGameResultAndAdvance(prev.series, winnerTeamId);
     if (!res.ok) {
       set({
@@ -204,6 +215,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
     const loserScore = winnerIsTeamB ? res.value.teamAWins : res.value.teamBWins;
     set({
       series: res.value,
+      viewedGameIndex: null,
       lastError: null,
       recoverySnapshot: null,
       lastAnnouncement: res.value.completed
@@ -228,6 +240,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       opponentId: "TL",
       patchWindow: "14.22-14.24",
       series: DEMO_SNAPSHOT.instantDemoState,
+      viewedGameIndex: null,
       lastError: null,
       recoverySnapshot: capture,
       demoBanner: "Instant Demo loaded: Cloud9 1–1 Team Liquid (Game 3, 20 champions Fearless-locked).",
@@ -268,6 +281,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       opponentId: session.state.teamBId,
       patchWindow: session.patchWindow,
       series: session.state,
+      viewedGameIndex: null,
       lastError: null,
       recoverySnapshot: capture,
       demoBanner: `Loaded saved draft: ${session.title}`,
@@ -291,6 +305,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
     set({
       opponentId: opp,
       series: makeFreshSeries(opp),
+      viewedGameIndex: null,
       lastError: null,
       demoBanner: null,
       recoverySnapshot: capture,
@@ -307,6 +322,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       series: snap.series,
       opponentId: snap.opponentId,
       patchWindow: snap.patchWindow,
+      viewedGameIndex: null,
       demoBanner: null,
       recoverySnapshot: null,
       lastError: null,
@@ -339,6 +355,7 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
     set({
       opponentId,
       series: makeFreshSeries(opponentId),
+      viewedGameIndex: null,
       lastError: null,
       demoBanner: null,
       recoverySnapshot: capture,
@@ -351,6 +368,16 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
   setValorantMap: (valorantMap) => set({ valorantMap }),
   setPatchWindow: (patchWindow) => set({ patchWindow }),
   setScoutingSide: (scoutingSide) => set({ scoutingSide }),
+  setViewedGameIndex: (index) =>
+    set((prev) => {
+      if (index === null || index === prev.series.currentGameIndex) {
+        return { viewedGameIndex: null };
+      }
+      if (index < 0 || index >= prev.series.games.length) {
+        return {};
+      }
+      return { viewedGameIndex: index };
+    }),
   setTelemetry: (dataSource, lastLatencyMs) => {
     const prev = get();
     const changedMode = prev.dataSource !== dataSource;

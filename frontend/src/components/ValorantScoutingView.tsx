@@ -1,4 +1,4 @@
-import { Crosshair, Map as MapIcon, Radar, ShieldAlert } from "lucide-react";
+import { Bot, Crosshair, Map as MapIcon, Radar, RotateCcw, ShieldAlert, Undo2 } from "lucide-react";
 import { memo, useMemo } from "react";
 import {
   Bar,
@@ -12,6 +12,14 @@ import {
 } from "recharts";
 import { DEMO_SNAPSHOT } from "../api/demoSnapshot.ts";
 import type { ValorantScoutingResponse } from "../api/types.ts";
+import {
+  VCT_BO3_SCHEDULE,
+  getNextVetoSlot,
+  getVetoTeamId,
+  recommendNextVeto,
+  type ValorantVetoState,
+  type VetoStepRecord,
+} from "../api/valorantVeto.ts";
 import type { ThemePalette } from "../design/tokens.ts";
 import { useThemePalette } from "../store/uiStore.ts";
 
@@ -20,6 +28,13 @@ interface ValorantScoutingViewProps {
   loading: boolean;
   selectedMap: string;
   onMapChange: (mapName: string) => void;
+  vetoState: ValorantVetoState;
+  vetoMapStats: ValorantScoutingResponse["mapStats"];
+  vetoError?: string | null;
+  onApplyVetoMap: (mapName: string) => void;
+  onAiVetoStep: () => void;
+  onUndoVeto: () => void;
+  onResetVeto: () => void;
 }
 
 function MapFloorplan({ mapName, palette }: { mapName: string; palette: ThemePalette }) {
@@ -126,11 +141,19 @@ export const ValorantScoutingView = memo(function ValorantScoutingView({
   loading,
   selectedMap,
   onMapChange,
+  vetoState,
+  vetoMapStats,
+  vetoError,
+  onApplyVetoMap,
+  onAiVetoStep,
+  onUndoVeto,
+  onResetVeto,
 }: ValorantScoutingViewProps) {
   const palette = useThemePalette();
   const op = data?.operatorTendencies[0] ?? null;
   const displayedMap = data?.mapName ?? selectedMap;
   const isMapMismatch = Boolean(data && data.mapName !== selectedMap);
+  const isOpponentMismatch = Boolean(data && data.opponentId !== vetoState.opponentId);
   const activeMapStat = data?.mapStats.find((m) => m.mapName === displayedMap) ?? null;
   const topZone = op?.zones[0] ?? null;
   const sortedUtil = useMemo(
@@ -139,6 +162,16 @@ export const ValorantScoutingView = memo(function ValorantScoutingView({
   );
   const weakestUtil = sortedUtil[0] ?? null;
   const strongestUtil = sortedUtil[sortedUtil.length - 1] ?? null;
+  const nextVetoSlot = getNextVetoSlot(vetoState);
+  const vetoRec = useMemo(
+    () => recommendNextVeto(vetoState, vetoMapStats),
+    [vetoState, vetoMapStats],
+  );
+  const vetoStepByMap = useMemo(
+    () => new Map<string, VetoStepRecord>(vetoState.steps.map((s) => [s.mapName, s])),
+    [vetoState.steps],
+  );
+  const vetoActionLabel = nextVetoSlot?.action === "PICK" ? "Pick" : "Ban";
 
   return (
     <div className="space-y-4">
@@ -179,7 +212,7 @@ export const ValorantScoutingView = memo(function ValorantScoutingView({
         </div>
       </div>
 
-      {loading && (!data || isMapMismatch) ? (
+      {loading && (!data || isMapMismatch || isOpponentMismatch) ? (
         <div
           aria-busy="true"
           aria-label={`Loading ${selectedMap} scouting data`}
@@ -191,6 +224,156 @@ export const ValorantScoutingView = memo(function ValorantScoutingView({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <section
+            aria-label="VALORANT Bo3 map veto simulator"
+            className="ds-panel @container lg:col-span-12"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <MapIcon className="h-4 w-4 text-c9" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-ink">
+                  Bo3 Map Veto Simulator (7-Map VCT)
+                </h3>
+                <span className="tabular-nums rounded border border-line bg-elevated px-2 py-0.5 text-[11px] text-ink-muted">
+                  CLOUD9 vs {vetoState.opponentId} ·{" "}
+                  {vetoState.completed ? "Complete" : `Step ${vetoState.steps.length + 1} / 7`}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5" data-print="hide">
+                <button
+                  type="button"
+                  onClick={onAiVetoStep}
+                  disabled={vetoState.completed || !vetoRec}
+                  className="ds-btn border border-c9/50 bg-c9/12 text-c9 hover:bg-c9/20"
+                >
+                  <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                  AI Veto Step
+                </button>
+                <button
+                  type="button"
+                  onClick={onUndoVeto}
+                  disabled={vetoState.steps.length === 0}
+                  className="ds-btn ds-btn-subtle"
+                >
+                  <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Undo Veto
+                </button>
+                <button
+                  type="button"
+                  onClick={onResetVeto}
+                  disabled={vetoState.steps.length === 0}
+                  className="ds-btn ds-btn-subtle"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Reset Veto
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-3 p-4">
+              {vetoError ? (
+                <div
+                  role="alert"
+                  className="rounded border border-red-side/45 bg-red-side/12 px-3 py-2 text-xs text-ink"
+                >
+                  {vetoError}
+                </div>
+              ) : null}
+
+              <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+                {VCT_BO3_SCHEDULE.map((slot) => {
+                  const rec = vetoState.steps[slot.index];
+                  const isActive = !vetoState.completed && nextVetoSlot?.index === slot.index;
+                  const teamLabel = getVetoTeamId(vetoState, slot);
+                  const tone = rec
+                    ? rec.action === "DECIDER"
+                      ? "border-positive/50 bg-positive/12 text-ink"
+                      : rec.action === "PICK"
+                        ? "border-c9/50 bg-c9/12 text-ink"
+                        : "border-red-side/40 bg-red-side/10 text-ink-muted"
+                    : isActive
+                      ? "border-c9 bg-c9/15 text-ink"
+                      : "border-dashed border-line-strong bg-canvas/50 text-ink-subtle";
+                  return (
+                    <li
+                      key={`veto-slot-${slot.index}`}
+                      aria-current={isActive ? "step" : undefined}
+                      className={`rounded border px-2.5 py-2 text-[11px] tabular-nums ${tone}`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[10px] font-semibold">
+                        <span>
+                          {slot.action === "DECIDER" ? "DECIDER" : `${slot.action} ${slot.slot}`}
+                        </span>
+                        <span className="truncate">{teamLabel}</span>
+                      </div>
+                      <div className="mt-1 truncate text-xs font-semibold">
+                        {rec ? rec.mapName : isActive ? "Next..." : "Open"}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+
+              {vetoRec ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-c9/35 bg-c9/10 px-3 py-2 text-xs">
+                  <span className="text-ink">
+                    <strong>
+                      Recommended {vetoRec.action} ({vetoRec.teamId}):
+                    </strong>{" "}
+                    <span className="font-semibold text-c9">{vetoRec.mapName}</span> —{" "}
+                    <span className="text-ink-muted">{vetoRec.rationale}</span>
+                  </span>
+                  <button
+                    type="button"
+                    data-print="hide"
+                    onClick={() => onApplyVetoMap(vetoRec.mapName)}
+                    className={`ds-btn px-2.5 text-[11px] ${
+                      vetoRec.action === "BAN" ? "ds-btn-danger" : "ds-btn-primary"
+                    }`}
+                  >
+                    Apply {vetoRec.action}: {vetoRec.mapName}
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded border border-positive/40 bg-positive/10 px-3 py-2 text-xs text-ink">
+                  Bo3 veto complete. Export Brief to include this sequence and side calls in the scouting report.
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-1.5" data-print="hide">
+                {vetoState.maps.map((mapName) => {
+                  const step = vetoStepByMap.get(mapName);
+                  const used = step !== undefined;
+                  return (
+                    <button
+                      key={`veto-btn-${mapName}`}
+                      type="button"
+                      disabled={used || vetoState.completed || !nextVetoSlot}
+                      aria-label={
+                        used && step
+                          ? `${mapName} (${step.action} by ${step.teamId})`
+                          : `${vetoActionLabel} ${mapName} in Bo3 veto`
+                      }
+                      onClick={() => onApplyVetoMap(mapName)}
+                      className={`ds-btn px-2.5 text-[11px] ${
+                        used
+                          ? "border border-line bg-canvas text-ink-subtle opacity-70"
+                          : nextVetoSlot?.action === "PICK"
+                            ? "border border-c9/45 bg-c9/10 text-ink hover:bg-c9/20"
+                            : "border border-red-side/40 bg-canvas text-ink hover:border-red-side hover:bg-red-side/12"
+                      }`}
+                    >
+                      {used && step
+                        ? `${mapName} · ${step.action}`
+                        : `${vetoActionLabel} ${mapName}`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
           <section
             aria-label="Cloud9 anti-strat playbook"
             className="ds-panel @container lg:col-span-12"

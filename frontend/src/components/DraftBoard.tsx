@@ -10,11 +10,12 @@ import {
   Bot,
   CheckCircle2,
   FastForward,
+  History,
   Trophy,
   Undo2,
   X,
 } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { DEMO_SNAPSHOT } from "../api/demoSnapshot.ts";
 import type { Role, WinProbEstimate } from "../api/types.ts";
 import { WinProbBar } from "./WinProbBar.tsx";
@@ -52,10 +53,12 @@ function summarizeComp(picks: readonly string[]): {
 
 interface DraftBoardProps {
   series: DraftSeriesState;
+  viewedGameIndex: number | null;
   winProb: WinProbEstimate | null;
   loadingRecs: boolean;
   lastError: DraftError | null;
   demoBanner: string | null;
+  onViewGame: (index: number | null) => void;
   onUndo: () => void;
   onSwapSides: () => void;
   onCompleteGame: (winnerTeamId: string) => void;
@@ -66,10 +69,12 @@ interface DraftBoardProps {
 
 export function DraftBoard({
   series,
+  viewedGameIndex,
   winProb,
   loadingRecs,
   lastError,
   demoBanner,
+  onViewGame,
   onUndo,
   onSwapSides,
   onCompleteGame,
@@ -77,14 +82,24 @@ export function DraftBoard({
   onAutoFillGame,
   onDismissError,
 }: DraftBoardProps) {
-  const game = getCurrentGame(series);
-  const nextStep = getNextStep(series);
-  const canSwap = !series.completed && !game.completed && game.actions.length === 0;
-  const readyForWinner = !series.completed && !game.completed && game.actions.length === 20;
-  const canSpar = !series.completed && !game.completed && game.actions.length < 20;
+  const liveTabRef = useRef<HTMLButtonElement | null>(null);
+  const liveGame = getCurrentGame(series);
+  const activeIndex =
+    viewedGameIndex !== null && viewedGameIndex >= 0 && viewedGameIndex < series.games.length
+      ? viewedGameIndex
+      : series.currentGameIndex;
+  const displayedGame = series.games[activeIndex] ?? liveGame;
+  const isViewingHistory = activeIndex !== series.currentGameIndex;
+  const nextStep = isViewingHistory ? null : getNextStep(series);
+  const canSwap =
+    !isViewingHistory && !series.completed && !liveGame.completed && liveGame.actions.length === 0;
+  const readyForWinner =
+    !isViewingHistory && !series.completed && !liveGame.completed && liveGame.actions.length === 20;
+  const canSpar =
+    !isViewingHistory && !series.completed && !liveGame.completed && liveGame.actions.length < 20;
 
-  const blueComp = useMemo(() => summarizeComp(game.bluePicks), [game.bluePicks]);
-  const redComp = useMemo(() => summarizeComp(game.redPicks), [game.redPicks]);
+  const blueComp = useMemo(() => summarizeComp(displayedGame.bluePicks), [displayedGame.bluePicks]);
+  const redComp = useMemo(() => summarizeComp(displayedGame.redPicks), [displayedGame.redPicks]);
 
   return (
     <section
@@ -94,13 +109,15 @@ export function DraftBoard({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-sm font-semibold text-ink">
-            Game {game.gameNumber} of 5 · Fearless Bo5
+            Game {displayedGame.gameNumber} of 5 · Fearless Bo5
           </h2>
           <span className="tabular-nums rounded border border-line bg-elevated px-2 py-0.5 text-xs font-medium text-ink">
             {series.teamAId} {series.teamAWins} – {series.teamBWins} {series.teamBId}
           </span>
           <span className="tabular-nums text-xs text-ink-muted">
-            Step {Math.min(game.actions.length + 1, 20)} / 20
+            {isViewingHistory
+              ? "Completed history"
+              : `Step ${Math.min(displayedGame.actions.length + 1, 20)} / 20`}
           </span>
         </div>
 
@@ -137,7 +154,7 @@ export function DraftBoard({
           <button
             type="button"
             onClick={onUndo}
-            disabled={game.actions.length === 0 || series.completed}
+            disabled={isViewingHistory || liveGame.actions.length === 0 || series.completed}
             className="ds-btn ds-btn-subtle"
           >
             <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -146,11 +163,47 @@ export function DraftBoard({
         </div>
       </div>
 
+      {series.games.length > 1 ? (
+        <div
+          role="group"
+          aria-label="Series game history"
+          data-print="hide"
+          className="flex flex-wrap items-center gap-1.5 border-b border-line bg-canvas/55 px-4 py-2"
+        >
+          <History className="mr-1 h-3.5 w-3.5 text-ink-subtle" aria-hidden="true" />
+          {series.games.map((g, idx) => {
+            const isSelected = idx === activeIndex;
+            const isLive = idx === series.currentGameIndex && !series.completed;
+            const label = g.completed && g.winnerTeamId
+              ? `G${g.gameNumber} · ${g.winnerTeamId} W`
+              : isLive
+                ? `G${g.gameNumber} · Live`
+                : `G${g.gameNumber}`;
+            return (
+              <button
+                key={`hist-g${g.gameNumber}`}
+                ref={idx === series.currentGameIndex ? liveTabRef : undefined}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => onViewGame(idx === series.currentGameIndex ? null : idx)}
+                className={`ds-btn px-2.5 text-[11px] tabular-nums ${
+                  isSelected
+                    ? "bg-c9-action font-semibold text-on-c9"
+                    : "border border-line-strong bg-panel text-ink-muted hover:border-c9 hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
       <WinProbBar
-        blueTeamId={game.blueTeamId}
-        redTeamId={game.redTeamId}
-        winProb={winProb}
-        loading={loadingRecs}
+        blueTeamId={displayedGame.blueTeamId}
+        redTeamId={displayedGame.redTeamId}
+        winProb={isViewingHistory ? null : winProb}
+        loading={!isViewingHistory && loadingRecs}
       />
 
       {demoBanner ? (
@@ -185,9 +238,9 @@ export function DraftBoard({
       <div className="grid grid-cols-1 divide-y divide-line @3xl:grid-cols-[1fr_240px_1fr] @3xl:divide-x @3xl:divide-y-0">
         <div className="p-[var(--panel-pad)]">
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-xs font-semibold text-c9">{game.blueTeamId} (Blue)</span>
+            <span className="text-xs font-semibold text-c9">{displayedGame.blueTeamId} (Blue)</span>
             <span className="text-[11px] text-ink-muted tabular-nums">
-              {game.bluePicks.length}/5 Picks
+              {displayedGame.bluePicks.length}/5 Picks
             </span>
           </div>
 
@@ -205,12 +258,12 @@ export function DraftBoard({
                   className={`rounded border px-2 py-1 text-[11px] tabular-nums ${
                     isActiveBan
                       ? "border-c9 bg-c9/15 font-semibold text-c9"
-                      : game.blueBans[i]
+                      : displayedGame.blueBans[i]
                         ? "border-c9/30 bg-elevated text-ink-muted line-through"
                         : "border-dashed border-line-strong text-ink-subtle"
                   }`}
                 >
-                  {game.blueBans[i] ? champLabel(game.blueBans[i]) : `Ban ${i + 1}`}
+                  {displayedGame.blueBans[i] ? champLabel(displayedGame.blueBans[i]) : `Ban ${i + 1}`}
                   {isActiveBan ? <span className="sr-only"> (active step)</span> : null}
                 </span>
               );
@@ -219,7 +272,7 @@ export function DraftBoard({
 
           <ol className="space-y-1.5">
             {Array.from({ length: 5 }).map((_, i) => {
-              const pick = game.bluePicks[i];
+              const pick = displayedGame.bluePicks[i];
               const isActive =
                 nextStep?.side === "BLUE" &&
                 nextStep.action === "PICK" &&
@@ -264,7 +317,7 @@ export function DraftBoard({
                   >
                     {r}
                     <span className="sr-only">
-                      {` ${game.blueTeamId} ${filled ? "filled" : "open"}`}
+                      {` ${displayedGame.blueTeamId} ${filled ? "filled" : "open"}`}
                     </span>
                   </span>
                 );
@@ -279,7 +332,27 @@ export function DraftBoard({
         </div>
 
         <div className="flex flex-col items-center justify-center gap-3 bg-canvas/50 p-[var(--panel-pad)] text-center">
-          {series.completed ? (
+          {isViewingHistory ? (
+            <>
+              <Trophy className="h-6 w-6 text-positive" aria-hidden="true" />
+              <div className="text-sm font-semibold text-ink">
+                Game {displayedGame.gameNumber} Winner: {displayedGame.winnerTeamId ?? "—"}
+              </div>
+              <p className="text-xs text-ink-muted">
+                10 champions locked into Fearless Vault
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  onViewGame(null);
+                  liveTabRef.current?.focus();
+                }}
+                className="ds-btn ds-btn-primary w-full"
+              >
+                Return to Live Game {liveGame.gameNumber}
+              </button>
+            </>
+          ) : series.completed ? (
             <>
               <Trophy className="h-6 w-6 text-positive" aria-hidden="true" />
               <div className="text-sm font-semibold text-ink">Series Complete</div>
@@ -291,27 +364,27 @@ export function DraftBoard({
           ) : readyForWinner ? (
             <>
               <div className="text-xs font-semibold text-ink">
-                Game {game.gameNumber} draft complete
+                Game {liveGame.gameNumber} draft complete
               </div>
               <p className="text-xs text-ink-muted">
-                {game.gameNumber >= 5
+                {liveGame.gameNumber >= 5
                   ? "Record the winner to finish this Bo5 series."
                   : "Record the winner to lock all 10 picked champions and advance the series (or close it out on 3 wins)."}
               </p>
               <div className="flex w-full flex-col gap-2">
                 <button
                   type="button"
-                  onClick={() => onCompleteGame(game.blueTeamId)}
+                  onClick={() => onCompleteGame(liveGame.blueTeamId)}
                   className="ds-btn ds-btn-primary w-full"
                 >
-                  {game.blueTeamId} Wins Game {game.gameNumber}
+                  {liveGame.blueTeamId} Wins Game {liveGame.gameNumber}
                 </button>
                 <button
                   type="button"
-                  onClick={() => onCompleteGame(game.redTeamId)}
+                  onClick={() => onCompleteGame(liveGame.redTeamId)}
                   className="ds-btn ds-btn-danger w-full"
                 >
-                  {game.redTeamId} Wins Game {game.gameNumber}
+                  {liveGame.redTeamId} Wins Game {liveGame.gameNumber}
                 </button>
               </div>
             </>
@@ -340,9 +413,9 @@ export function DraftBoard({
         <div className="p-[var(--panel-pad)]">
           <div className="mb-3 flex items-center justify-between">
             <span className="text-[11px] text-ink-muted tabular-nums">
-              {game.redPicks.length}/5 Picks
+              {displayedGame.redPicks.length}/5 Picks
             </span>
-            <span className="text-xs font-semibold text-red-side">{game.redTeamId} (Red)</span>
+            <span className="text-xs font-semibold text-red-side">{displayedGame.redTeamId} (Red)</span>
           </div>
 
           <div className="mb-3 flex flex-wrap justify-end gap-1.5">
@@ -359,12 +432,12 @@ export function DraftBoard({
                   className={`rounded border px-2 py-1 text-[11px] tabular-nums ${
                     isActiveBan
                       ? "border-red-side bg-red-side/15 font-semibold text-red-side"
-                      : game.redBans[i]
+                      : displayedGame.redBans[i]
                         ? "border-red-side/30 bg-elevated text-ink-muted line-through"
                         : "border-dashed border-line-strong text-ink-subtle"
                   }`}
                 >
-                  {game.redBans[i] ? champLabel(game.redBans[i]) : `Ban ${i + 1}`}
+                  {displayedGame.redBans[i] ? champLabel(displayedGame.redBans[i]) : `Ban ${i + 1}`}
                   {isActiveBan ? <span className="sr-only"> (active step)</span> : null}
                 </span>
               );
@@ -373,7 +446,7 @@ export function DraftBoard({
 
           <ol className="space-y-1.5">
             {Array.from({ length: 5 }).map((_, i) => {
-              const pick = game.redPicks[i];
+              const pick = displayedGame.redPicks[i];
               const isActive =
                 nextStep?.side === "RED" &&
                 nextStep.action === "PICK" &&
@@ -425,7 +498,7 @@ export function DraftBoard({
                   >
                     {r}
                     <span className="sr-only">
-                      {` ${game.redTeamId} ${filled ? "filled" : "open"}`}
+                      {` ${displayedGame.redTeamId} ${filled ? "filled" : "open"}`}
                     </span>
                   </span>
                 );

@@ -9,6 +9,7 @@ import {
   listDraftSessions,
   saveDraftSession,
 } from "../api/sessions.ts";
+import { createVetoState } from "../api/valorantVeto.ts";
 import {
   computeSnapshotRecommendations,
   DEMO_SNAPSHOT,
@@ -154,12 +155,19 @@ describe("C9 DraftNexus UI", () => {
 
   it("never labels retained Ascent scouting data as Bind", () => {
     const ascent = getSnapshotValorantScouting("CLOUD9", "SEN", "Ascent");
+    const veto = createVetoState("SEN", DEMO_SNAPSHOT.valorantMaps);
     const { rerender } = render(
       <ValorantScoutingView
         data={ascent}
         loading={true}
         selectedMap="Bind"
         onMapChange={() => {}}
+        vetoState={veto}
+        vetoMapStats={[]}
+        onApplyVetoMap={() => {}}
+        onAiVetoStep={() => {}}
+        onUndoVeto={() => {}}
+        onResetVeto={() => {}}
       />,
     );
     expect(screen.getByLabelText("Loading Bind scouting data")).toHaveAttribute("aria-busy", "true");
@@ -171,6 +179,12 @@ describe("C9 DraftNexus UI", () => {
         loading={false}
         selectedMap="Bind"
         onMapChange={() => {}}
+        vetoState={veto}
+        vetoMapStats={ascent.mapStats}
+        onApplyVetoMap={() => {}}
+        onAiVetoStep={() => {}}
+        onUndoVeto={() => {}}
+        onResetVeto={() => {}}
       />,
     );
     expect(screen.getByText(/Cloud9 Anti-Strat Playbook · SEN on Ascent/i)).toBeInTheDocument();
@@ -652,6 +666,130 @@ describe("C9 DraftNexus UI", () => {
         }),
       ).rejects.toThrow("Local browser draft limit reached (25 max)");
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("supports Bo5 game history tabs, What-If previews, Comfort Pinch actions, VALORANT Bo3 veto export, Print/PDF, and ?session deep-link", async () => {
+    const demoId = "00000000-0000-4000-8000-00000000c901";
+    const now = new Date().toISOString();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/api/sessions/${demoId}`)) {
+        return new Response(
+          JSON.stringify({
+            id: demoId,
+            title: "Shared Showcase Demo",
+            opponentId: "TL",
+            patchWindow: "14.22-14.24",
+            coachNotes: "Deep-link verified",
+            gameNumber: 3,
+            teamAWins: 1,
+            teamBWins: 1,
+            fearlessLockoutCount: 20,
+            seriesCompleted: false,
+            readOnly: true,
+            source: "neon_postgres",
+            createdAt: now,
+            updatedAt: now,
+            state: DEMO_SNAPSHOT.instantDemoState,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/sessions")) {
+        return new Response(
+          JSON.stringify({
+            storage: "neon_postgres",
+            sessions: [
+              {
+                id: demoId,
+                title: "Shared Showcase Demo",
+                opponentId: "TL",
+                patchWindow: "14.22-14.24",
+                coachNotes: "Deep-link verified",
+                gameNumber: 3,
+                teamAWins: 1,
+                teamBWins: 1,
+                fearlessLockoutCount: 20,
+                seriesCompleted: false,
+                readOnly: true,
+                createdAt: now,
+                updatedAt: now,
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const originalUrl = window.location.href;
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
+
+    try {
+      window.history.replaceState({}, "", `/?session=${demoId}`);
+      renderApp();
+
+      await waitFor(() => {
+        expect(screen.getByText(/Loaded saved draft: Shared Showcase Demo/i)).toBeInTheDocument();
+      });
+      expect(screen.getByText(/Game 3 of 5/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/What-if:/i).length).toBeGreaterThan(0);
+
+      fireEvent.click(screen.getByRole("button", { name: "G1 · CLOUD9 W" }));
+      expect(screen.getByText(/Game 1 Winner: CLOUD9/i)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /AI Step/i })).toBeDisabled();
+      expect(screen.getAllByRole("button", { name: /^Ban /i })[0]).toBeDisabled();
+      const beforeActions = useDraftStore.getState().series.games[2]?.actions.length;
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+      expect(useDraftStore.getState().series.games[2]?.actions.length).toBe(beforeActions);
+      fireEvent.click(screen.getByRole("button", { name: "Return to Live Game 3" }));
+      expect(screen.getByText(/Game 3 of 5/i)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /AI Step/i })).not.toBeDisabled();
+
+      expect(screen.getByText("Fearless Comfort Pinch")).toBeInTheDocument();
+      expect(screen.getByRole("columnheader", { name: "Action" })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /Copy share link for Shared Showcase Demo/i }));
+      await waitFor(() => {
+        expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`/?session=${demoId}`));
+      });
+
+      fireEvent.click(screen.getByRole("tab", { name: "VALORANT" }));
+      await waitFor(() => {
+        expect(screen.getByRole("region", { name: "VALORANT Bo3 map veto simulator" })).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByRole("button", { name: /AI Veto Step/i }));
+      fireEvent.click(screen.getByRole("button", { name: /AI Veto Step/i }));
+      expect(screen.getByText(/Step 3 \/ 7/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /Undo Veto/i }));
+      expect(screen.getByText(/Step 2 \/ 7/i)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /Export Brief/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/## Bo3 Map Veto Sequence/i)).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Print \/ PDF/i }));
+      expect(printSpy).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole("button", { name: /Reset Veto/i }));
+      expect(screen.getByText(/Step 1 \/ 7/i)).toBeInTheDocument();
+    } finally {
+      window.history.replaceState({}, "", originalUrl);
+      if (originalClipboard) {
+        Object.defineProperty(navigator, "clipboard", originalClipboard);
+      } else {
+        delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+      }
+      printSpy.mockRestore();
       vi.unstubAllGlobals();
     }
   });
