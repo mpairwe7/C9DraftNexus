@@ -9,6 +9,7 @@ import {
   Layers,
   LayoutGrid,
   Lock,
+  Printer,
   Radar,
   RotateCcw,
   Swords,
@@ -17,7 +18,7 @@ import {
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { exportCoachBrief } from "./api/client.ts";
-import { computeSnapshotRecommendations } from "./api/demoSnapshot.ts";
+import { computeSnapshotRecommendations, DEMO_SNAPSHOT } from "./api/demoSnapshot.ts";
 import {
   deleteDraftSession,
   getDraftSession,
@@ -25,6 +26,14 @@ import {
   saveDraftSession,
 } from "./api/sessions.ts";
 import type { ExportBriefResponse } from "./api/types.ts";
+import {
+  applyVetoMap,
+  createVetoState,
+  formatVetoBriefMarkdown,
+  recommendNextVeto,
+  undoVetoStep,
+  type ValorantVetoState,
+} from "./api/valorantVeto.ts";
 import { ChampionPoolGrid } from "./components/ChampionPoolGrid.tsx";
 import { DraftBoard } from "./components/DraftBoard.tsx";
 import { DraftMomentumChart } from "./components/DraftMomentumChart.tsx";
@@ -90,6 +99,7 @@ export function App() {
       valorantMap: s.valorantMap,
       patchWindow: s.patchWindow,
       scoutingSide: s.scoutingSide,
+      viewedGameIndex: s.viewedGameIndex,
       lastError: s.lastError,
       dataSource: s.dataSource,
       lastLatencyMs: s.lastLatencyMs,
@@ -111,6 +121,7 @@ export function App() {
       setValorantMap: s.setValorantMap,
       setPatchWindow: s.setPatchWindow,
       setScoutingSide: s.setScoutingSide,
+      setViewedGameIndex: s.setViewedGameIndex,
       setTelemetry: s.setTelemetry,
       announce: s.announce,
       clearError: s.clearError,
@@ -137,6 +148,11 @@ export function App() {
   const [copyError, setCopyError] = useState<string | null>(null);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
+  const [vetoState, setVetoState] = useState<ValorantVetoState>(() =>
+    createVetoState(useDraftStore.getState().valorantOpponentId, DEMO_SNAPSHOT.valorantMaps),
+  );
+  const [vetoError, setVetoError] = useState<string | null>(null);
+  const prevValOppRef = useRef(draft.valorantOpponentId);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const exportSeqRef = useRef(0);
@@ -145,15 +161,68 @@ export function App() {
   const isLol = draft.activeTitle === "LOL";
   const currentGame = getCurrentGame(draft.series);
   const hasDraftProgress = currentGame.actions.length > 0 || draft.series.currentGameIndex > 0;
+  const historyMode = draft.viewedGameIndex !== null;
 
   useEffect(() => {
+    if (prevValOppRef.current === draft.valorantOpponentId) return;
+    prevValOppRef.current = draft.valorantOpponentId;
+    setVetoState(createVetoState(draft.valorantOpponentId, DEMO_SNAPSHOT.valorantMaps));
+    setVetoError(null);
+  }, [draft.valorantOpponentId]);
+
+  const loadSessionById = useCallback(
+    async (
+      id: string,
+      source?: "neon_postgres" | "local_browser",
+      isCancelled?: () => boolean,
+    ) => {
+      const seq = ++loadSeqRef.current;
+      const seriesAtStart = useDraftStore.getState().series;
+      setSessionError(null);
+      setLoadingSessionId(id);
+      try {
+        const res = await getDraftSession(id, source);
+        if (seq !== loadSeqRef.current || isCancelled?.()) return;
+        if (useDraftStore.getState().series !== seriesAtStart) {
+          setSessionError("Load cancelled because the active draft changed while loading.");
+          return;
+        }
+        const loadErr = useDraftStore.getState().loadSavedSession(res.session);
+        if (loadErr) {
+          setSessionError(loadErr);
+        }
+      } catch (err) {
+        if (seq !== loadSeqRef.current || isCancelled?.()) return;
+        setSessionError(err instanceof Error ? err.message : "Failed to load saved draft.");
+      } finally {
+        if (seq === loadSeqRef.current && !isCancelled?.()) {
+          setLoadingSessionId(null);
+        }
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("demo") === "1") {
+    if (params.has("session")) {
+      const sessionParam = params.get("session")?.trim() ?? "";
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+      if (uuidRe.test(sessionParam)) {
+        void loadSessionById(sessionParam, undefined, () => cancelled);
+      } else {
+        setSessionError("Invalid shared session link format (expected lowercase UUID).");
+      }
+    } else if (params.get("demo") === "1") {
       useDraftStore.getState().loadInstantDemo();
     } else if (params.get("title")?.toLowerCase() === "valorant") {
       useDraftStore.getState().setActiveTitle("VALORANT");
     }
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [loadSessionById]);
 
   useEffect(() => {
     if (ui.shortcutsOpen) {
@@ -183,7 +252,8 @@ export function App() {
         !e.altKey &&
         e.key.toLowerCase() === "z" &&
         !inField &&
-        useDraftStore.getState().activeTitle === "LOL"
+        useDraftStore.getState().activeTitle === "LOL" &&
+        useDraftStore.getState().viewedGameIndex === null
       ) {
         e.preventDefault();
         useDraftStore.getState().undo();
@@ -214,6 +284,7 @@ export function App() {
         setBrief(null);
         setExportError(null);
         setCopyError(null);
+        setVetoError(null);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
@@ -287,32 +358,13 @@ export function App() {
     [saveSessionMutation],
   );
 
-  const handleLoadSession = useCallback(async (id: string) => {
-    const seq = ++loadSeqRef.current;
-    const seriesAtStart = useDraftStore.getState().series;
-    const source = sessionsQuery.data?.sessions.find((s) => s.id === id)?.source;
-    setSessionError(null);
-    setLoadingSessionId(id);
-    try {
-      const res = await getDraftSession(id, source);
-      if (seq !== loadSeqRef.current) return;
-      if (useDraftStore.getState().series !== seriesAtStart) {
-        setSessionError("Load cancelled because the active draft changed while loading.");
-        return;
-      }
-      const loadErr = useDraftStore.getState().loadSavedSession(res.session);
-      if (loadErr) {
-        setSessionError(loadErr);
-      }
-    } catch (err) {
-      if (seq !== loadSeqRef.current) return;
-      setSessionError(err instanceof Error ? err.message : "Failed to load saved draft.");
-    } finally {
-      if (seq === loadSeqRef.current) {
-        setLoadingSessionId(null);
-      }
-    }
-  }, [sessionsQuery.data]);
+  const handleLoadSession = useCallback(
+    async (id: string) => {
+      const source = sessionsQuery.data?.sessions.find((s) => s.id === id)?.source;
+      await loadSessionById(id, source);
+    },
+    [loadSessionById, sessionsQuery.data],
+  );
 
   const handleDeleteSession = useCallback(
     (id: string) => {
@@ -330,6 +382,52 @@ export function App() {
   const handleRerunSim = useCallback(() => {
     setSimSeed((prev) => prev + 1);
   }, []);
+
+  const matchingMapStats =
+    valScoutQuery.data?.data.opponentId === vetoState.opponentId &&
+    !valScoutQuery.isPlaceholderData
+      ? valScoutQuery.data.data.mapStats
+      : [];
+
+  const handleApplyVetoMap = useCallback(
+    (mapName: string) => {
+      const res = applyVetoMap(vetoState, mapName);
+      if (!res.ok) {
+        setVetoError(res.error);
+        useDraftStore.getState().announce(res.error);
+        return;
+      }
+      setVetoError(null);
+      setVetoState(res.value);
+      const last = res.value.steps[res.value.steps.length - 1];
+      const msg = res.value.completed && last
+        ? `Veto complete. Decider map: ${last.mapName}.`
+        : last
+          ? `${last.action} ${last.mapName} (${last.teamId}). Step ${res.value.steps.length + 1} of 7.`
+          : "Applied veto step.";
+      useDraftStore.getState().announce(msg);
+    },
+    [vetoState],
+  );
+
+  const handleAiVetoStep = useCallback(() => {
+    const rec = recommendNextVeto(vetoState, matchingMapStats);
+    if (!rec) return;
+    handleApplyVetoMap(rec.mapName);
+  }, [vetoState, matchingMapStats, handleApplyVetoMap]);
+
+  const handleUndoVeto = useCallback(() => {
+    setVetoError(null);
+    const next = undoVetoStep(vetoState);
+    setVetoState(next);
+    useDraftStore.getState().announce(`Undid veto step. Step ${next.steps.length + 1} of 7.`);
+  }, [vetoState]);
+
+  const handleResetVeto = useCallback(() => {
+    setVetoError(null);
+    setVetoState(createVetoState(draft.valorantOpponentId, DEMO_SNAPSHOT.valorantMaps));
+    useDraftStore.getState().announce(`Reset Bo3 map veto against ${draft.valorantOpponentId}.`);
+  }, [draft.valorantOpponentId]);
 
   const handleRetryLiveApi = useCallback(() => {
     void queryClient.invalidateQueries();
@@ -399,7 +497,18 @@ export function App() {
         valorantOpponentId,
       );
       if (exportSeqRef.current !== seq) return;
-      setBrief(res.data);
+      let finalBrief = res.data;
+      if (activeTitle === "VALORANT" && vetoState.steps.length > 0) {
+        const vetoMd = formatVetoBriefMarkdown(vetoState, matchingMapStats);
+        if (vetoMd) {
+          finalBrief = {
+            ...finalBrief,
+            markdown: `${finalBrief.markdown.trimEnd()}\n\n${vetoMd}\n`,
+            payload: { ...finalBrief.payload, valorantVeto: vetoState },
+          };
+        }
+      }
+      setBrief(finalBrief);
       draft.setTelemetry(res.source, res.latencyMs);
     } catch (err) {
       if (exportSeqRef.current !== seq) return;
@@ -630,7 +739,7 @@ export function App() {
               <h2 className="text-xs font-semibold text-ink">
                 Coach Brief Ready · {brief.filename}
               </h2>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2" data-print="hide">
                 <button
                   type="button"
                   onClick={handleCopyMarkdown}
@@ -666,6 +775,14 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => window.print()}
+                  className="ds-btn ds-btn-subtle"
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  Print / PDF
+                </button>
+                <button
+                  type="button"
                   aria-label="Close brief panel"
                   onClick={() => {
                     setBrief(null);
@@ -680,6 +797,7 @@ export function App() {
             {copyError ? (
               <div
                 role="alert"
+                data-print="hide"
                 className="flex items-center justify-between gap-2 border-b border-red-side/40 bg-red-side/10 px-4 py-2 text-xs text-ink"
               >
                 <span>{copyError}</span>
@@ -693,7 +811,10 @@ export function App() {
                 </button>
               </div>
             ) : null}
-            <pre className="max-h-56 overflow-auto p-4 font-mono text-[11px] leading-relaxed text-ink-muted">
+            <pre
+              data-print="expand"
+              className="max-h-56 overflow-auto p-4 font-mono text-[11px] leading-relaxed text-ink-muted"
+            >
               {brief.markdown}
             </pre>
           </section>
@@ -710,10 +831,12 @@ export function App() {
               <div className={paneClass("draft", "order-1 xl:order-none")}>
                 <DraftBoard
                   series={draft.series}
+                  viewedGameIndex={draft.viewedGameIndex}
                   winProb={recsQuery.data?.data.winProb ?? null}
                   loadingRecs={recsQuery.isLoading}
                   lastError={draft.lastError}
                   demoBanner={draft.demoBanner}
+                  onViewGame={draft.setViewedGameIndex}
                   onUndo={draft.undo}
                   onSwapSides={draft.swapSides}
                   onCompleteGame={draft.completeGame}
@@ -728,6 +851,7 @@ export function App() {
               <div className={paneClass("pool", "order-4 xl:order-none")}>
                 <ChampionPoolGrid
                   series={draft.series}
+                  historyMode={historyMode}
                   onSelectChampion={draft.applyAction}
                 />
               </div>
@@ -736,7 +860,10 @@ export function App() {
                   data={lolScoutQuery.data?.data ?? null}
                   loading={lolScoutQuery.isLoading}
                   sideFilter={draft.scoutingSide}
+                  series={draft.series}
+                  historyMode={historyMode}
                   onSideChange={draft.setScoutingSide}
+                  onSelectChampion={draft.applyAction}
                 />
               </div>
             </div>
@@ -746,6 +873,10 @@ export function App() {
                 <RecommendationsPanel
                   data={recsQuery.data?.data ?? null}
                   loading={recsQuery.isLoading}
+                  isStale={recsQuery.isPlaceholderData}
+                  historyMode={historyMode}
+                  series={draft.series}
+                  opponentId={draft.opponentId}
                   onApply={draft.applyAction}
                 />
               </div>
@@ -809,6 +940,13 @@ export function App() {
                 loading={valScoutQuery.isLoading}
                 selectedMap={draft.valorantMap}
                 onMapChange={draft.setValorantMap}
+                vetoState={vetoState}
+                vetoMapStats={matchingMapStats}
+                vetoError={vetoError}
+                onApplyVetoMap={handleApplyVetoMap}
+                onAiVetoStep={handleAiVetoStep}
+                onUndoVeto={handleUndoVeto}
+                onResetVeto={handleResetVeto}
               />
             </Suspense>
           </div>

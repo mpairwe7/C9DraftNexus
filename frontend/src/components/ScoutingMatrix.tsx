@@ -1,4 +1,10 @@
-import { BarChart3 } from "lucide-react";
+import {
+  getAvailableChampions,
+  getCurrentGame,
+  getNextStep,
+  type DraftSeriesState,
+} from "@c9/draft-engine";
+import { AlertTriangle, BarChart3 } from "lucide-react";
 import { memo, useMemo } from "react";
 import {
   Bar,
@@ -9,14 +15,25 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { LolScoutingResponse } from "../api/types.ts";
+import type { LolPlayerComfortRow, LolScoutingResponse } from "../api/types.ts";
 import { useThemePalette } from "../store/uiStore.ts";
 
 interface ScoutingMatrixProps {
   data: LolScoutingResponse | null;
   loading: boolean;
   sideFilter: "BLUE" | "RED" | "ALL";
+  series: DraftSeriesState;
+  historyMode?: boolean;
   onSideChange: (side: "BLUE" | "RED" | "ALL") => void;
+  onSelectChampion: (championId: string) => void;
+}
+
+interface ComfortPinchAlert {
+  playerName: string;
+  role: string;
+  lockedCount: number;
+  totalCount: number;
+  remaining: LolPlayerComfortRow[];
 }
 
 function heatCellMeta(rate: number): { cls: string; glyph: string; label: string } {
@@ -33,9 +50,49 @@ export const ScoutingMatrix = memo(function ScoutingMatrix({
   data,
   loading,
   sideFilter,
+  series,
+  historyMode = false,
   onSideChange,
+  onSelectChampion,
 }: ScoutingMatrixProps) {
   const palette = useThemePalette();
+  const game = getCurrentGame(series);
+  const nextStep = historyMode ? null : getNextStep(series);
+  const actionLabel = nextStep?.action === "BAN" ? "Ban" : "Pick";
+
+  const { lockoutMap, bannedSet, pickedSet, availableSet } = useMemo(
+    () => ({
+      lockoutMap: new Map(series.fearlessLockouts.map((e) => [e.championId, e.gameNumber])),
+      bannedSet: new Set([...game.blueBans, ...game.redBans]),
+      pickedSet: new Set([...game.bluePicks, ...game.redPicks]),
+      availableSet: new Set(getAvailableChampions(series)),
+    }),
+    [series, game.blueBans, game.redBans, game.bluePicks, game.redPicks],
+  );
+
+  const comfortPinches = useMemo<ComfortPinchAlert[]>(() => {
+    const grouped = new Map<string, LolPlayerComfortRow[]>();
+    for (const row of data?.playerComfort ?? []) {
+      const list = grouped.get(row.playerName) ?? [];
+      list.push(row);
+      grouped.set(row.playerName, list);
+    }
+    const alerts: ComfortPinchAlert[] = [];
+    for (const [playerName, rows] of grouped.entries()) {
+      const lockedCount = rows.filter((r) => lockoutMap.has(r.championId)).length;
+      const remaining = rows.filter((r) => availableSet.has(r.championId));
+      if (lockedCount >= 1 && remaining.length >= 1) {
+        alerts.push({
+          playerName,
+          role: rows[0]?.role ?? "",
+          lockedCount,
+          totalCount: rows.length,
+          remaining,
+        });
+      }
+    }
+    return alerts;
+  }, [data?.playerComfort, lockoutMap, availableSet]);
 
   const chartData = useMemo(
     () =>
@@ -47,6 +104,46 @@ export const ScoutingMatrix = memo(function ScoutingMatrix({
       })),
     [data?.champions],
   );
+
+  function renderChampStatusOrAction(championId: string, displayName: string, extraLabel: string) {
+    const lockedGame = lockoutMap.get(championId);
+    if (lockedGame !== undefined) {
+      return (
+        <span className="inline-flex rounded border border-warn/40 bg-warn/12 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-warn">
+          Locked G{lockedGame}
+        </span>
+      );
+    }
+    if (bannedSet.has(championId)) {
+      return (
+        <span className="inline-flex rounded border border-red-side/35 bg-red-side/12 px-1.5 py-0.5 text-[10px] font-medium text-red-side">
+          Banned
+        </span>
+      );
+    }
+    if (pickedSet.has(championId)) {
+      return (
+        <span className="inline-flex rounded border border-c9/35 bg-c9/12 px-1.5 py-0.5 text-[10px] font-medium text-c9">
+          Picked
+        </span>
+      );
+    }
+    if (!nextStep) {
+      return <span className="text-[10px] text-ink-subtle">—</span>;
+    }
+    return (
+      <button
+        type="button"
+        aria-label={`${actionLabel} ${displayName}${extraLabel}`}
+        onClick={() => onSelectChampion(championId)}
+        className={`ds-btn px-2 text-[11px] ${
+          nextStep.action === "BAN" ? "ds-btn-danger" : "ds-btn-primary"
+        }`}
+      >
+        {actionLabel}
+      </button>
+    );
+  }
 
   return (
     <section
@@ -121,6 +218,9 @@ export const ScoutingMatrix = memo(function ScoutingMatrix({
                     <th scope="col" className="px-3 py-2 font-medium">Blue WR</th>
                     <th scope="col" className="px-3 py-2 font-medium">Red WR</th>
                     <th scope="col" className="px-3 py-2 font-medium">Conf</th>
+                    <th scope="col" data-print="hide" className="px-3 py-2 font-medium">
+                      Action
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line/60">
@@ -150,6 +250,9 @@ export const ScoutingMatrix = memo(function ScoutingMatrix({
                           </span>
                         </td>
                         <td className="px-3 py-2 capitalize text-ink-subtle">{row.confidenceTier}</td>
+                        <td data-print="hide" className="px-3 py-1.5">
+                          {renderChampStatusOrAction(row.championId, row.displayName, " (scouting table)")}
+                        </td>
                       </tr>
                     );
                   })}
@@ -199,21 +302,65 @@ export const ScoutingMatrix = memo(function ScoutingMatrix({
               </div>
             </div>
 
+            {comfortPinches.length > 0 ? (
+              <div
+                aria-label="Fearless comfort pinch alerts"
+                className="space-y-2 rounded-md border border-warn/45 bg-warn/10 p-3 text-xs"
+              >
+                <div className="flex items-center gap-1.5 font-semibold text-warn">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Fearless Comfort Pinch</span>
+                </div>
+                <div className="space-y-2">
+                  {comfortPinches.slice(0, 3).map((alert) => (
+                    <div key={alert.playerName} className="space-y-1">
+                      <div className="text-[11px] tabular-nums text-ink">
+                        <strong>{alert.playerName}</strong> ({alert.role}) —{" "}
+                        {alert.lockedCount}/{alert.totalCount} comfort locked
+                      </div>
+                      {nextStep ? (
+                        <div className="flex flex-wrap gap-1" data-print="hide">
+                          {alert.remaining.slice(0, 2).map((target) => (
+                            <button
+                              key={`${alert.playerName}-${target.championId}`}
+                              type="button"
+                              aria-label={`${actionLabel} ${target.displayName} (comfort pinch)`}
+                              onClick={() => onSelectChampion(target.championId)}
+                              className={`ds-btn px-2 text-[11px] ${
+                                nextStep.action === "BAN" ? "ds-btn-danger" : "ds-btn-subtle"
+                              }`}
+                            >
+                              {actionLabel} {target.displayName}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             <div className="border-t border-line pt-3">
               <h3 className="mb-2 text-xs font-semibold text-ink">Player Comfort Pools</h3>
               <div className="space-y-1.5">
                 {data.playerComfort.slice(0, 5).map((p) => (
                   <div
                     key={`${p.playerName}-${p.championId}`}
-                    className="flex items-center justify-between gap-2 text-xs tabular-nums"
+                    className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums"
                   >
-                    <span className="truncate text-ink">
+                    <span className="min-w-0 truncate text-ink">
                       <strong>{p.playerName}</strong>{" "}
                       <span className="text-ink-muted">({p.displayName})</span>
                     </span>
-                    <span className="shrink-0 text-ink-muted">
-                      {p.games}g · {(p.winRate * 100).toFixed(0)}% WR · {p.kda.toFixed(1)} KDA
-                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="text-ink-muted">
+                        {p.games}g · {(p.winRate * 100).toFixed(0)}% WR · {p.kda.toFixed(1)} KDA
+                      </span>
+                      <span data-print="hide">
+                        {renderChampStatusOrAction(p.championId, p.displayName, " (comfort pool)")}
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>

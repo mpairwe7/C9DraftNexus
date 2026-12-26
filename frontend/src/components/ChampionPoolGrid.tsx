@@ -8,10 +8,15 @@ const ROLES: Array<Role | "ALL"> = ["ALL", "TOP", "JNG", "MID", "BOT", "SUP"];
 
 interface ChampionPoolGridProps {
   series: DraftSeriesState;
+  historyMode?: boolean;
   onSelectChampion: (championId: string) => void;
 }
 
-export function ChampionPoolGrid({ series, onSelectChampion }: ChampionPoolGridProps) {
+export function ChampionPoolGrid({
+  series,
+  historyMode = false,
+  onSelectChampion,
+}: ChampionPoolGridProps) {
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<Role | "ALL">("ALL");
   const [hideLocked, setHideLocked] = useState(false);
@@ -113,7 +118,10 @@ export function ChampionPoolGrid({ series, onSelectChampion }: ChampionPoolGridP
           No champions match this filter. Clear the search box or disable &ldquo;Hide locked&rdquo;.
         </div>
       ) : (
-        <div className="grid max-h-[340px] grid-cols-2 gap-1.5 overflow-y-auto p-3 @md:grid-cols-3 @2xl:grid-cols-5">
+        <div
+          data-print="expand"
+          className="grid max-h-[340px] grid-cols-2 gap-1.5 overflow-y-auto p-3 @md:grid-cols-3 @2xl:grid-cols-5"
+        >
           {filtered.map((champ) => {
             const lockedGame = lockoutMap.get(champ.championId);
             const isBanned = bannedSet.has(champ.championId);
@@ -133,9 +141,10 @@ export function ChampionPoolGrid({ series, onSelectChampion }: ChampionPoolGridP
               <button
                 key={champ.championId}
                 type="button"
+                disabled={historyMode}
                 aria-label={ariaLabel}
                 onClick={() => onSelectChampion(champ.championId)}
-                className={`flex min-h-[max(44px,var(--control-min-h))] items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left text-xs transition-colors ${
+                className={`flex min-h-[max(44px,var(--control-min-h))] items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                   lockedGame !== undefined
                     ? "border-warn/35 bg-warn/10 text-ink-muted hover:border-warn/65"
                     : isBanned

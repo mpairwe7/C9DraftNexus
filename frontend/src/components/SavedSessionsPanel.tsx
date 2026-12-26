@@ -2,14 +2,16 @@ import { getCurrentGame, type DraftSeriesState } from "@c9/draft-engine";
 import {
   AlertTriangle,
   BookmarkPlus,
+  Check,
   Database,
   FolderOpen,
   HardDrive,
+  Link2,
   Lock,
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type {
   DraftSessionSummary,
   SessionFallbackReason,
@@ -101,6 +103,39 @@ export function SavedSessionsPanel({
   const [coachNotes, setCoachNotes] = useState("");
   const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyFallback, setCopyFallback] = useState<{ id: string; url: string } | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyShareLink(session: DraftSessionSummary) {
+    const shareUrl = `${window.location.origin}/?session=${encodeURIComponent(session.id)}`;
+    if (!navigator.clipboard?.writeText) {
+      setCopyFallback({ id: session.id, url: shareUrl });
+      onAnnounce(`Clipboard unavailable. Share link: ${shareUrl}`);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopyFallback(null);
+      setCopiedId(session.id);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1600);
+      onAnnounce(`Copied share link for ${session.title}.`);
+    } catch {
+      setCopyFallback({ id: session.id, url: shareUrl });
+      onAnnounce(`Clipboard permission denied. Share link: ${shareUrl}`);
+    }
+  }
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -345,7 +380,7 @@ export function SavedSessionsPanel({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 pt-0.5" data-print="hide">
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5" data-print="hide">
                   <button
                     type="button"
                     aria-label={`Load ${label}`}
@@ -356,8 +391,23 @@ export function SavedSessionsPanel({
                     <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                     {busyLoad ? "Loading..." : "Load"}
                   </button>
-                  {!session.readOnly ? (
-                    armed ? (
+                  {session.readOnly ? (
+                    <button
+                      type="button"
+                      aria-label={`Copy share link for ${label}`}
+                      onClick={() => {
+                        void handleCopyShareLink(session);
+                      }}
+                      className="ds-btn ds-btn-subtle"
+                    >
+                      {copiedId === session.id ? (
+                        <Check className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
+                      ) : (
+                        <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {copiedId === session.id ? "Copied" : "Copy Link"}
+                    </button>
+                  ) : armed ? (
                       <>
                         <button
                           type="button"
@@ -390,9 +440,18 @@ export function SavedSessionsPanel({
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         Delete
                       </button>
-                    )
-                  ) : null}
+                    )}
                 </div>
+                {copyFallback?.id === session.id ? (
+                  <div
+                    role="alert"
+                    data-print="hide"
+                    className="rounded border border-warn/45 bg-warn/10 px-2.5 py-1.5 text-[11px] text-ink"
+                  >
+                    Copy unavailable. Share link:{" "}
+                    <span className="select-all font-mono break-all">{copyFallback.url}</span>
+                  </div>
+                ) : null}
               </li>
             );
           })}
