@@ -1,12 +1,21 @@
 from __future__ import annotations
 
+import logging
+import re
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+import psycopg
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from c9_draftnexus.analytics.store import AnalyticsStore
 from c9_draftnexus.catalog import PATCH_WINDOWS, VALORANT_MAPS
+from c9_draftnexus.db.neon import (
+    PUBLIC_DEMO_WORKSPACE,
+    DraftSessionRepository,
+    SessionIntegrityError,
+    WorkspaceQuotaError,
+)
 from c9_draftnexus.draft_engine import (
     apply_draft_action,
     assert_series_invariants,
@@ -19,13 +28,17 @@ from c9_draftnexus.draft_engine import (
 from c9_draftnexus.etl.grid_client import GridGraphQLClient
 from c9_draftnexus.ml.recommender import DraftRecommender
 from c9_draftnexus.models import (
+    DeleteDraftSessionResponse,
     DemoBootstrapResponse,
     DraftSeriesStateModel,
+    DraftSessionDetail,
+    DraftSessionListResponse,
     ExportBriefRequest,
     ExportBriefResponse,
     LolScoutingResponse,
     RecommendRequest,
     RecommendResponse,
+    SaveDraftSessionRequest,
     SimulateRequest,
     SimulateResponse,
     TeamMetaModel,
@@ -33,6 +46,10 @@ from c9_draftnexus.models import (
 )
 
 router = APIRouter(prefix="/api")
+logger = logging.getLogger(__name__)
+WORKSPACE_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+DIGITS_RE = re.compile(r"^\d+$")
+MAX_BODY_BYTES = 131_072
 
 
 def build_instant_demo_state(pool: list[str]) -> DraftSeriesStateModel:
@@ -86,17 +103,203 @@ def _get_services(request: Request) -> tuple[AnalyticsStore, DraftRecommender, G
     return request.app.state.store, request.app.state.recommender, request.app.state.grid_client
 
 
+def _get_session_repo(request: Request) -> DraftSessionRepository:
+    return request.app.state.session_repo
+
+
+def _require_configured_repo(request: Request) -> DraftSessionRepository:
+    repo = _get_session_repo(request)
+    if not repo.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"message": "Neon PostgreSQL is not configured."},
+        )
+    return repo
+
+
+def _resolve_read_workspace(request: Request) -> str:
+    raw = request.headers.get("X-Workspace-Id")
+    if raw is None or not raw.strip():
+        return PUBLIC_DEMO_WORKSPACE
+    cleaned = raw.strip()
+    if not WORKSPACE_RE.match(cleaned):
+        raise HTTPException(status_code=400, detail={"message": "Invalid X-Workspace-Id header."})
+    return cleaned
+
+
+def _resolve_write_workspace(request: Request) -> str:
+    raw = request.headers.get("X-Workspace-Id")
+    cleaned = raw.strip() if raw is not None else ""
+    if not WORKSPACE_RE.match(cleaned) or cleaned == PUBLIC_DEMO_WORKSPACE:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Valid X-Workspace-Id header is required."},
+        )
+    return cleaned
+
+
+def _parse_limit_param(limit: str | None) -> int:
+    if limit is None:
+        return 25
+    if not DIGITS_RE.match(limit):
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "limit must be an integer between 1 and 50."},
+        )
+    parsed = int(limit)
+    if parsed < 1 or parsed > 50:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "limit must be an integer between 1 and 50."},
+        )
+    return parsed
+
+
+async def _enforce_body_size(request: Request) -> None:
+    body = await request.body()
+    if len(body) > MAX_BODY_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail={"message": "Request body exceeds 128 KB limit."},
+        )
+
+
+def _handle_db_error(exc: Exception) -> HTTPException:
+    logger.error("Neon session operation failed: %s", type(exc).__name__)
+    if isinstance(exc, (psycopg.OperationalError, OSError)):
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"message": "Database temporarily unavailable."},
+        )
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail={"message": "Database operation failed."},
+    )
+
+
 @router.get("/health")
 def health(request: Request) -> dict[str, object]:
     store, recommender, grid_client = _get_services(request)
+    repo = _get_session_repo(request)
     return {
         "status": "ok",
         "champions": len(store.list_champions()),
         "teams": len(store.list_teams()),
         "gridConfigured": grid_client.is_configured,
+        "databaseConfigured": repo.is_configured,
+        "databaseProvider": repo.provider,
         "mode": "grid_live" if grid_client.is_configured else "demo_aggregates",
         "modelCvBrierScore": recommender.cv_brier_score,
     }
+
+
+@router.get("/sessions/health")
+def sessions_health(request: Request) -> dict[str, object]:
+    repo = _get_session_repo(request)
+    return {
+        "status": "ok",
+        "databaseConfigured": repo.is_configured,
+        "provider": repo.provider,
+    }
+
+
+@router.get("/sessions", response_model=DraftSessionListResponse)
+def list_sessions(
+    request: Request,
+    limit: str | None = Query(default=None),
+) -> DraftSessionListResponse:
+    repo = _require_configured_repo(request)
+    workspace_id = _resolve_read_workspace(request)
+    bounded = _parse_limit_param(limit)
+    try:
+        sessions = repo.list_sessions(workspace_id=workspace_id, limit=bounded)
+    except (psycopg.Error, OSError) as exc:
+        raise _handle_db_error(exc) from exc
+    return DraftSessionListResponse(sessions=sessions)
+
+
+@router.get("/sessions/{session_id}", response_model=DraftSessionDetail)
+def get_session(request: Request, session_id: str) -> DraftSessionDetail:
+    repo = _require_configured_repo(request)
+    workspace_id = _resolve_read_workspace(request)
+    try:
+        return repo.get_session(session_id, workspace_id=workspace_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail={"message": "Draft session not found."}) from exc
+    except SessionIntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"message": "Stored draft session failed integrity validation."},
+        ) from exc
+    except (psycopg.Error, OSError) as exc:
+        raise _handle_db_error(exc) from exc
+
+
+@router.post(
+    "/sessions",
+    response_model=DraftSessionDetail,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(_enforce_body_size)],
+)
+def create_session(request: Request, body: SaveDraftSessionRequest) -> DraftSessionDetail:
+    repo = _require_configured_repo(request)
+    workspace_id = _resolve_write_workspace(request)
+    engine_state = state_from_dict(body.state.model_dump())
+    violations = assert_series_invariants(engine_state)
+    if violations:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Invalid Fearless draft state", "violations": violations},
+        )
+    game = get_current_game(engine_state)
+    try:
+        return repo.create_session(
+            workspace_id=workspace_id,
+            title=body.title,
+            opponent_id=engine_state.team_b_id,
+            patch_window=body.patchWindow,
+            coach_notes=body.coachNotes,
+            game_number=game.game_number,
+            team_a_wins=engine_state.team_a_wins,
+            team_b_wins=engine_state.team_b_wins,
+            fearless_lockout_count=len(engine_state.fearless_lockouts),
+            series_completed=engine_state.completed,
+            state=body.state,
+        )
+    except WorkspaceQuotaError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"message": str(exc)},
+        ) from exc
+    except SessionIntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"message": "Stored draft session failed integrity validation."},
+        ) from exc
+    except (psycopg.Error, OSError) as exc:
+        raise _handle_db_error(exc) from exc
+
+
+@router.delete("/sessions/{session_id}", response_model=DeleteDraftSessionResponse)
+def delete_session(request: Request, session_id: str) -> DeleteDraftSessionResponse:
+    repo = _require_configured_repo(request)
+    workspace_id = _resolve_write_workspace(request)
+    try:
+        outcome, canonical_id = repo.delete_session(session_id, workspace_id=workspace_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
+    except (psycopg.Error, OSError) as exc:
+        raise _handle_db_error(exc) from exc
+    if outcome == "forbidden":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"message": "Demo showcase session is read-only."},
+        )
+    if outcome == "not_found":
+        raise HTTPException(status_code=404, detail={"message": "Draft session not found."})
+    return DeleteDraftSessionResponse(deleted=True, id=canonical_id)
 
 
 @router.get("/teams", response_model=list[TeamMetaModel])

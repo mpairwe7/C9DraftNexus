@@ -3,12 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.29.0",
   "engines": {
     "node": ">=22.6.0"
   },
   "scripts": {
-    "typecheck": "pnpm --filter @c9/draft-engine typecheck && pnpm --filter @c9/frontend typecheck",
-    "test:ts": "pnpm --filter @c9/draft-engine test && pnpm --filter @c9/frontend test",
+    "typecheck": "pnpm --filter @c9/draft-engine typecheck && pnpm --filter @c9/sessions-api typecheck && pnpm --filter @c9/frontend typecheck",
+    "test:ts": "pnpm --filter @c9/draft-engine test && pnpm --filter @c9/sessions-api test && pnpm --filter @c9/frontend test",
     "build:frontend": "pnpm --filter @c9/frontend build",
     "verify": "bash scripts/verify_all.sh"
   }

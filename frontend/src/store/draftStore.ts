@@ -1,5 +1,6 @@
 import {
   applyDraftAction,
+  assertSeriesInvariants,
   createSeries,
   getCurrentGame,
   recordGameResultAndAdvance,
@@ -10,7 +11,8 @@ import {
 } from "@c9/draft-engine";
 import { create } from "zustand";
 import { DEMO_SNAPSHOT } from "../api/demoSnapshot.ts";
-import type { DataSourceMode, TitleMode } from "../api/types.ts";
+import { isDraftSeriesStateShape } from "../api/sessions.ts";
+import type { DataSourceMode, DraftSessionDetail, TitleMode } from "../api/types.ts";
 
 const CHAMP_NAMES = new Map(
   DEMO_SNAPSHOT.championCatalog.map((c) => [c.championId, c.displayName]),
@@ -69,6 +71,7 @@ export interface DraftStore {
   swapSides: () => void;
   completeGame: (winnerTeamId: string) => void;
   loadInstantDemo: () => void;
+  loadSavedSession: (session: DraftSessionDetail) => string | null;
   resetSeries: (opponentId?: string) => void;
   restoreRecoverySnapshot: () => void;
   dismissRecoverySnapshot: () => void;
@@ -231,6 +234,47 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       lastAnnouncement: "Instant Demo loaded: Cloud9 1 to 1 Team Liquid, Game 3 with 20 Fearless lockouts.",
       announcementSeq: prev.announcementSeq + 1,
     });
+  },
+
+  loadSavedSession: (session) => {
+    const prev = get();
+    if (!isDraftSeriesStateShape(session.state)) {
+      const msg = `Saved draft "${session.title}" failed Fearless validation: malformed state payload.`;
+      set({
+        lastAnnouncement: msg,
+        announcementSeq: prev.announcementSeq + 1,
+      });
+      return msg;
+    }
+    const violations = assertSeriesInvariants(session.state);
+    if (violations.length > 0) {
+      const msg = `Saved draft "${session.title}" failed Fearless validation: ${violations[0]}`;
+      set({
+        lastAnnouncement: msg,
+        announcementSeq: prev.announcementSeq + 1,
+      });
+      return msg;
+    }
+    const capture = hasRecoverableState(prev.series)
+      ? {
+          label: "Loaded saved draft",
+          series: prev.series,
+          opponentId: prev.opponentId,
+          patchWindow: prev.patchWindow,
+        }
+      : null;
+    set({
+      activeTitle: "LOL",
+      opponentId: session.state.teamBId,
+      patchWindow: session.patchWindow,
+      series: session.state,
+      lastError: null,
+      recoverySnapshot: capture,
+      demoBanner: `Loaded saved draft: ${session.title}`,
+      lastAnnouncement: `Loaded saved draft ${session.title}, Game ${session.gameNumber} against ${session.state.teamBId}.`,
+      announcementSeq: prev.announcementSeq + 1,
+    });
+    return null;
   },
 
   resetSeries: (nextOpponent) => {

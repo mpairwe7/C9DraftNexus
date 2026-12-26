@@ -30,6 +30,7 @@ backend/data/aggregates/*.duckdb
 .env.local
 .env.*.local
 .vercel
+.neon
 
 # Logs & OS
 *.log
@@ -37,3 +38,4 @@ backend/data/aggregates/*.duckdb
 Thumbs.db
 coverage/
 .env*
+!.env.example

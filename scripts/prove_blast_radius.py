@@ -186,13 +186,33 @@ def prove_design_system_token_parity() -> str:
     return f"PASS: {checked} theme tokens synchronized across tokens.ts & index.css; 0 raw hex across {len(ui_files)} TSX files."
 
 
+def _norm_sql(stmt: str) -> str:
+    return re.sub(r"\s+", " ", stmt).strip()
+
+
+def prove_neon_schema_parity() -> str:
+    sql_text = (ROOT / "backend" / "sql" / "001_draft_sessions.sql").read_text(encoding="utf-8")
+    ts_text = (ROOT / "services" / "sessions-api" / "src" / "schema.ts").read_text(encoding="utf-8")
+    sql_parts = [part.strip() for part in sql_text.split(";") if part.strip()]
+    assert len(sql_parts) == 2, f"Expected 2 SQL statements in 001_draft_sessions.sql, got {len(sql_parts)}"
+    table_match = re.search(r"export const SCHEMA_TABLE_SQL = `([^`]+)`;", ts_text)
+    index_match = re.search(r"export const SCHEMA_INDEX_SQL = `([^`]+)`;", ts_text)
+    assert table_match is not None and index_match is not None, "Missing SQL exports in schema.ts"
+    ts_table = table_match.group(1).strip().rstrip(";")
+    ts_index = index_match.group(1).strip().rstrip(";")
+    assert _norm_sql(sql_parts[0]) == _norm_sql(ts_table), "CREATE TABLE DDL drift between SQL and schema.ts"
+    assert _norm_sql(sql_parts[1]) == _norm_sql(ts_index), "CREATE INDEX DDL drift between SQL and schema.ts"
+    return "PASS: backend/sql/001_draft_sessions.sql and services/sessions-api/src/schema.ts are byte-normalized identical."
+
+
 def main() -> None:
     print("1. TS/Python Fearless Parity:", prove_parity())
     print("2. Zero Illegal Recommendations:", prove_zero_illegal_recommendations_full_bo5())
     print("3. Streaming ETL Idempotency:", prove_etl_idempotency_and_malformed_safety())
     print("4. Raw Data Git Guard:", prove_no_raw_data_tracked())
     print("5. Design System Token Parity:", prove_design_system_token_parity())
-    print("BLAST RADIUS PROOF: ALL 5 INVARIANTS VERIFIED.")
+    print("6. Neon Schema DDL Parity:", prove_neon_schema_parity())
+    print("BLAST RADIUS PROOF: ALL 6 INVARIANTS VERIFIED.")
 
 
 if __name__ == "__main__":

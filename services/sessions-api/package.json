@@ -1,0 +1,22 @@
+{
+  "name": "@c9/sessions-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "esbuild src/index.ts --bundle --format=esm --platform=node --target=node22 --external:hono --external:hono/* --external:@neondatabase/serverless --outfile=dist/index.mjs"
+  },
+  "dependencies": {
+    "@c9/draft-engine": "workspace:*",
+    "@neondatabase/serverless": "^1.0.2",
+    "hono": "^4.10.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.25.12",
+    "typescript": "^5.8.2",
+    "vitest": "^5.1.2"
+  }
+}

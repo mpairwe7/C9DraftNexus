@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiClient from "../api/client.ts";
+import { deleteDraftSession, getDraftSession } from "../api/sessions.ts";
 import {
   computeSnapshotRecommendations,
   DEMO_SNAPSHOT,
@@ -378,5 +379,194 @@ describe("C9 DraftNexus UI", () => {
     expect(useUiStore.getState().mobilePane).toBe("vault");
     fireEvent.keyDown(window, { key: "/" });
     expect(useUiStore.getState().mobilePane).toBe("pool");
+  });
+
+  it("saves, loads with undo recovery, and deletes draft sessions offline with Local Browser fallback", async () => {
+    window.localStorage.removeItem("c9-dn-saved-sessions");
+    renderApp();
+
+    fireEvent.click(screen.getByRole("button", { name: /Launch Instant Demo/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Local Browser")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Draft session title"), {
+      target: { value: "Scrim Block vs TL" },
+    });
+    fireEvent.change(screen.getByLabelText(/Coach notes/i), {
+      target: { value: "Game 3 mid-jungle draft note" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Save Draft$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Scrim Block vs TL")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Reset to Game 1/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Confirm reset to Game 1/i }));
+    expect(screen.getByText(/Game 1 of 5/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /AI Step/i }));
+    expect(screen.getByText(/Step 2 \/ 20/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load Scrim Block vs TL (G3, 1-1)" }));
+    await waitFor(() => {
+      expect(screen.getByText(/Game 3 of 5/i)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Undo Loaded saved draft/i }));
+    expect(screen.getByText(/Game 1 of 5/i)).toBeInTheDocument();
+    expect(screen.getByText(/Step 2 \/ 20/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Scrim Block vs TL (G3, 1-1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete Scrim Block vs TL (G3, 1-1)" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Scrim Block vs TL")).not.toBeInTheDocument();
+    });
+  });
+
+  it("surfaces Unavailable on HTTP 500, protects read-only demo seed, preserves form inputs on failed save, and guards load races", async () => {
+    const demoState = DEMO_SNAPSHOT.instantDemoState;
+    const demoId = "00000000-0000-4000-8000-00000000c901";
+    const sessionAId = "00000000-0000-4000-8000-0000000000a1";
+    const sessionBId = "00000000-0000-4000-8000-0000000000b2";
+    const now = new Date().toISOString();
+
+    const jsonRes = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+
+    let resolveSlowA: ((value: Response) => void) | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/api/sessions") && method === "GET") {
+        return jsonRes({
+          storage: "neon_postgres",
+          sessions: [
+            {
+              id: demoId,
+              title: "Showcase Demo",
+              opponentId: "TL",
+              patchWindow: "14.22-14.24",
+              coachNotes: "",
+              gameNumber: 3,
+              teamAWins: 1,
+              teamBWins: 1,
+              fearlessLockoutCount: 20,
+              seriesCompleted: false,
+              readOnly: true,
+              createdAt: now,
+              updatedAt: now,
+            },
+            {
+              id: sessionAId,
+              title: "Slow Session A",
+              opponentId: "TL",
+              patchWindow: "14.22-14.24",
+              coachNotes: "",
+              gameNumber: 3,
+              teamAWins: 1,
+              teamBWins: 1,
+              fearlessLockoutCount: 20,
+              seriesCompleted: false,
+              readOnly: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+            {
+              id: sessionBId,
+              title: "Fast Session B",
+              opponentId: "FLY",
+              patchWindow: "14.22-14.24",
+              coachNotes: "",
+              gameNumber: 1,
+              teamAWins: 0,
+              teamBWins: 0,
+              fearlessLockoutCount: 0,
+              seriesCompleted: false,
+              readOnly: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/api/sessions") && method === "POST") {
+        return jsonRes({ detail: { message: "Workspace session limit reached (50 max)." } }, 429);
+      }
+      if (url.endsWith(`/api/sessions/${sessionAId}`) && method === "GET") {
+        return new Promise<Response>((resolve) => {
+          resolveSlowA = resolve;
+        });
+      }
+      return jsonRes({ detail: { message: "Draft session not found." } }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      await expect(getDraftSession("missing-id")).rejects.toThrow("Draft session not found.");
+      await expect(deleteDraftSession("missing-id")).rejects.toThrow("Draft session not found.");
+
+      renderApp();
+      await waitFor(() => {
+        expect(screen.getByText("Neon Postgres")).toBeInTheDocument();
+      });
+      expect(screen.getByText("Demo")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Delete Showcase Demo/i })).not.toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText("Draft session title"), {
+        target: { value: "Keep My Title" },
+      });
+      fireEvent.change(screen.getByLabelText(/Coach notes/i), {
+        target: { value: "Keep My Notes" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /^Save Draft$/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/Workspace session limit reached/i)).toBeInTheDocument();
+      });
+      expect(screen.getByLabelText("Draft session title")).toHaveValue("Keep My Title");
+      expect(screen.getByLabelText(/Coach notes/i)).toHaveValue("Keep My Notes");
+
+      fireEvent.click(screen.getByRole("button", { name: "Load Slow Session A (G3, 1-1)" }));
+      await waitFor(() => {
+        expect(resolveSlowA).not.toBeNull();
+      });
+      expect(screen.getByRole("button", { name: "Load Fast Session B (G1, 0-0)" })).toBeDisabled();
+      await act(async () => {
+        resolveSlowA?.(
+          jsonRes({
+            id: sessionAId,
+            title: "Slow Session A",
+            opponentId: "TL",
+            patchWindow: "14.22-14.24",
+            coachNotes: "",
+            gameNumber: 3,
+            teamAWins: 1,
+            teamBWins: 1,
+            fearlessLockoutCount: 20,
+            seriesCompleted: false,
+            readOnly: false,
+            createdAt: now,
+            updatedAt: now,
+            state: demoState,
+          }),
+        );
+      });
+      await waitFor(() => {
+        expect(screen.getByText(/Game 3 of 5/i)).toBeInTheDocument();
+      });
+
+      fetchMock.mockImplementationOnce(async () =>
+        jsonRes({ detail: { message: "Database query failed." } }, 500),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Refresh saved drafts" }));
+      await waitFor(() => {
+        expect(screen.getByText("Unavailable")).toBeInTheDocument();
+      });
+      expect(screen.getByText("Database query failed.")).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

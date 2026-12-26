@@ -493,6 +493,10 @@ def assert_series_invariants(state: DraftSeriesState) -> list[str]:
     violations: list[str] = []
     pool = set(state.champion_pool)
 
+    if not state.team_a_id.strip() or not state.team_b_id.strip():
+        violations.append("Series team IDs must be non-empty.")
+    if state.team_a_id == state.team_b_id:
+        violations.append("Series team_a_id and team_b_id must be distinct.")
     if not (1 <= len(state.games) <= 5):
         violations.append(f"Expected 1..5 games in Bo5, got {len(state.games)}.")
     if not (0 <= state.current_game_index < len(state.games)):
