@@ -118,6 +118,7 @@ function isGameState(value: unknown): value is DraftGameState {
     Number.isInteger(value.gameNumber) &&
     typeof value.blueTeamId === "string" &&
     typeof value.redTeamId === "string" &&
+    (value.firstPickSide === undefined || value.firstPickSide === "BLUE" || value.firstPickSide === "RED") &&
     Array.isArray(value.actions) &&
     value.actions.every(isActionRecord) &&
     Array.isArray(value.blueBans) &&

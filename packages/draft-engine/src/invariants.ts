@@ -1,4 +1,4 @@
-import { DRAFT_SCHEDULE } from "./schedule.ts";
+import { DRAFT_SCHEDULE, getFirstPickSide, getStepSpec } from "./schedule.ts";
 import type { DraftSeriesState } from "./types.ts";
 
 export function assertSeriesInvariants(state: DraftSeriesState): readonly string[] {
@@ -51,7 +51,7 @@ export function assertSeriesInvariants(state: DraftSeriesState): readonly string
 
     for (let i = 0; i < game.actions.length; i += 1) {
       const action = game.actions[i];
-      const spec = DRAFT_SCHEDULE[i];
+      const spec = getStepSpec(i, getFirstPickSide(game));
       if (!action || !spec) {
         violations.push(`Game ${game.gameNumber} exceeded 20 actions at index ${i}.`);
         continue;

@@ -1,8 +1,10 @@
 import {
   getCurrentGame,
+  getFirstPickSide,
   getNextStep,
   type DraftError,
   type DraftSeriesState,
+  type Side,
 } from "@c9/draft-engine";
 import {
   AlertTriangle,
@@ -11,6 +13,7 @@ import {
   CheckCircle2,
   FastForward,
   History,
+  ListOrdered,
   Trophy,
   Undo2,
   X,
@@ -61,6 +64,7 @@ interface DraftBoardProps {
   onViewGame: (index: number | null) => void;
   onUndo: () => void;
   onSwapSides: () => void;
+  onSetFirstPick: (side: Side) => void;
   onCompleteGame: (winnerTeamId: string) => void;
   onAiStep: () => void;
   onAutoFillGame: () => void;
@@ -77,6 +81,7 @@ export function DraftBoard({
   onViewGame,
   onUndo,
   onSwapSides,
+  onSetFirstPick,
   onCompleteGame,
   onAiStep,
   onAutoFillGame,
@@ -91,6 +96,7 @@ export function DraftBoard({
   const displayedGame = series.games[activeIndex] ?? liveGame;
   const isViewingHistory = activeIndex !== series.currentGameIndex;
   const nextStep = isViewingHistory ? null : getNextStep(series);
+  const redPicksFirst = getFirstPickSide(displayedGame) === "RED";
   const canSwap =
     !isViewingHistory && !series.completed && !liveGame.completed && liveGame.actions.length === 0;
   const readyForWinner =
@@ -150,6 +156,19 @@ export function DraftBoard({
           >
             <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
             Swap Sides
+          </button>
+          <button
+            type="button"
+            aria-pressed={redPicksFirst}
+            onClick={() => onSetFirstPick(redPicksFirst ? "BLUE" : "RED")}
+            disabled={!canSwap}
+            className={`ds-btn ${
+              redPicksFirst ? "border border-red-side/50 bg-red-side/12 text-red-side" : "ds-btn-subtle"
+            }`}
+            title="First Selection: the side that picks first also bans first. Set it before the first ban."
+          >
+            <ListOrdered className="h-3.5 w-3.5" aria-hidden="true" />
+            Red Picks First
           </button>
           <button
             type="button"
@@ -238,7 +257,9 @@ export function DraftBoard({
       <div className="grid grid-cols-1 divide-y divide-line @3xl:grid-cols-[1fr_240px_1fr] @3xl:divide-x @3xl:divide-y-0">
         <div className="p-[var(--panel-pad)]">
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-xs font-semibold text-c9">{displayedGame.blueTeamId} (Blue)</span>
+            <span className="text-xs font-semibold text-c9">
+              {displayedGame.blueTeamId} (Blue{redPicksFirst ? "" : ", first pick"})
+            </span>
             <span className="text-[11px] text-ink-muted tabular-nums">
               {displayedGame.bluePicks.length}/5 Picks
             </span>
@@ -415,7 +436,9 @@ export function DraftBoard({
             <span className="text-[11px] text-ink-muted tabular-nums">
               {displayedGame.redPicks.length}/5 Picks
             </span>
-            <span className="text-xs font-semibold text-red-side">{displayedGame.redTeamId} (Red)</span>
+            <span className="text-xs font-semibold text-red-side">
+              {displayedGame.redTeamId} (Red{redPicksFirst ? ", first pick" : ""})
+            </span>
           </div>
 
           <div className="mb-3 flex flex-wrap justify-end gap-1.5">

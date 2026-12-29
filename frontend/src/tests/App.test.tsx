@@ -12,6 +12,7 @@ import {
 import { retryLiveApi } from "../api/client.ts";
 import { createVetoState } from "../api/valorantVeto.ts";
 import {
+  buildSnapshotBrief,
   computeSnapshotRecommendations,
   DEMO_SNAPSHOT,
   getSnapshotValorantScouting,
@@ -417,6 +418,28 @@ describe("C9 DraftNexus UI", () => {
     expect(useUiStore.getState().mobilePane).toBe("vault");
     fireEvent.keyDown(window, { key: "/" });
     expect(useUiStore.getState().mobilePane).toBe("pool");
+  });
+
+  it("re-ranks for the opponent when Red picks first and locks the choice once drafting starts", async () => {
+    renderApp();
+    const recs = screen.getByRole("region", { name: /Evidence-first recommendations/i });
+    await waitFor(() => expect(recs).toHaveTextContent("BLUE · G1"));
+
+    const toggle = screen.getByRole("button", { name: "Red Picks First" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(toggle);
+    expect(buildSnapshotBrief(useDraftStore.getState().series, "CLOUD9", "14.22-14.24").markdown).toContain(
+      "Red, Red picks first",
+    );
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    const board = screen.getByRole("region", { name: /draft board/i });
+    expect(board).toHaveTextContent("RED · BAN 1");
+    await waitFor(() => expect(recs).toHaveTextContent("RED · G1"));
+
+    fireEvent.click(screen.getByRole("button", { name: /AI Step/i }));
+    expect(board).toHaveTextContent("BLUE · BAN 1");
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
   });
 
   it("saves, loads with undo recovery, and deletes draft sessions offline with Local Browser fallback", async () => {

@@ -1,4 +1,4 @@
-import { applyDraftAction, createSeries, type DraftSeriesState } from "@c9/draft-engine";
+import { applyDraftAction, createSeries, setFirstPickSide, type DraftSeriesState } from "@c9/draft-engine";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -265,6 +265,36 @@ describe("@c9/sessions-api", () => {
       headers: { "X-Workspace-Id": WS_A },
     });
     expect(delAgain.status).toBe(404);
+  });
+
+  it("stores a draft where Red picks first and rejects a pick order that contradicts the actions", async () => {
+    const seed = makeSampleState();
+    const { runBatch } = await makePostgresRunner(seed);
+    const app = createSessionsApp(() => runBatch);
+    const created = createSeries({
+      seriesId: "red-first",
+      teamAId: "CLOUD9",
+      teamBId: "TL",
+      championPool: seed.championPool,
+    });
+    if (!created.ok) throw new Error(created.error.message);
+    const redFirst = setFirstPickSide(created.value, "RED");
+    if (!redFirst.ok) throw new Error(redFirst.error.message);
+    const banned = applyDraftAction(redFirst.value, "Champ1");
+    if (!banned.ok) throw new Error(banned.error.message);
+    const state = banned.value;
+
+    const res = await app.request("/api/sessions", saveRequest({ title: "Red first", state }));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const loaded = await app.request(`/api/sessions/${id}`, { headers: { "X-Workspace-Id": WS_A } });
+    expect(((await loaded.json()) as { state: DraftSeriesState }).state).toEqual(state);
+
+    for (const firstPickSide of ["BLUE", "GREEN", null]) {
+      const games = [{ ...state.games[0], firstPickSide }];
+      const bad = await app.request("/api/sessions", saveRequest({ title: "Bad", state: { ...state, games } }));
+      expect(bad.status, String(firstPickSide)).toBe(400);
+    }
   });
 
   it("saves once when a client retries with the same Idempotency-Key", async () => {

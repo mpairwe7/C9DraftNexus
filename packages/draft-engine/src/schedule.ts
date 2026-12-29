@@ -1,4 +1,4 @@
-import type { DraftStepSpec } from "./types.ts";
+import type { DraftGameState, DraftStepSpec, Side } from "./types.ts";
 
 export const DRAFT_SCHEDULE: readonly DraftStepSpec[] = Object.freeze([
   Object.freeze({ index: 0, side: "BLUE", action: "BAN", phase: "BAN_1", slot: 1 }),
@@ -23,6 +23,17 @@ export const DRAFT_SCHEDULE: readonly DraftStepSpec[] = Object.freeze([
   Object.freeze({ index: 19, side: "RED", action: "PICK", phase: "PICK_2", slot: 5 }),
 ]);
 
-export function getStepSpec(stepIndex: number): DraftStepSpec | null {
-  return DRAFT_SCHEDULE[stepIndex] ?? null;
+const RED_FIRST_SCHEDULE: readonly DraftStepSpec[] = Object.freeze(
+  DRAFT_SCHEDULE.map((step) =>
+    Object.freeze({ ...step, side: step.side === "BLUE" ? ("RED" as const) : ("BLUE" as const) }),
+  ),
+);
+
+export function getFirstPickSide(game: Pick<DraftGameState, "firstPickSide">): Side {
+  return game.firstPickSide ?? "BLUE";
+}
+
+export function getStepSpec(stepIndex: number, firstPickSide: Side = "BLUE"): DraftStepSpec | null {
+  const schedule = firstPickSide === "RED" ? RED_FIRST_SCHEDULE : DRAFT_SCHEDULE;
+  return schedule[stepIndex] ?? null;
 }

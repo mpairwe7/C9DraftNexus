@@ -1,6 +1,7 @@
 import {
   getAvailableChampions,
   getCurrentGame,
+  getFirstPickSide,
   getNextStep,
   type DraftSeriesState,
 } from "@c9/draft-engine";
@@ -484,7 +485,7 @@ export function buildSnapshotBrief(
     "",
     `- Generated: \`${generatedAt}\` (Snapshot Mode)`,
     `- Series Score: **${state.teamAId} ${state.teamAWins} – ${state.teamBWins} ${state.teamBId}**`,
-    `- Current Game: **Game ${game.gameNumber}** (\`${game.blueTeamId}\` Blue vs \`${game.redTeamId}\` Red)`,
+    `- Current Game: **Game ${game.gameNumber}** (\`${game.blueTeamId}\` Blue vs \`${game.redTeamId}\` Red, ${getFirstPickSide(game) === "RED" ? "Red" : "Blue"} picks first)`,
     `- Live Win Probability: **${game.blueTeamId} ${(recs.winProb.blueWinProb * 100).toFixed(1)}%** vs **${game.redTeamId} ${(recs.winProb.redWinProb * 100).toFixed(1)}%**`,
     ...(winModelLacksSkill(recs.winProb)
       ? [

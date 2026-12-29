@@ -16,6 +16,8 @@ from c9_draftnexus.draft_engine import (  # noqa: E402
     get_available_champions,
     get_current_game,
     record_game_result_and_advance,
+    set_first_pick_side,
+    state_to_dict,
     swap_current_game_sides,
     undo_last_action,
 )
@@ -48,6 +50,8 @@ def run_python_vectors(fixture: dict) -> list[dict]:
                 out = undo_last_action(state)
             elif op == "swap_sides":
                 out = swap_current_game_sides(state)
+            elif op == "first_pick":
+                out = set_first_pick_side(state, step["side"])
             else:
                 out = record_game_result_and_advance(
                     state, step["winnerTeamId"], step.get("nextBlueTeamId")
@@ -85,7 +89,9 @@ def run_python_vectors(fixture: dict) -> list[dict]:
             "availableCount": len(get_available_champions(state)),
         }
         assert final == scenario["expectFinal"], f"Python final mismatch in {scenario['name']}: {final}"
-        results.append({"name": scenario["name"], "trace": trace, "final": final})
+        results.append(
+            {"name": scenario["name"], "trace": trace, "final": final, "state": state_to_dict(state)}
+        )
     return results
 
 
@@ -94,7 +100,7 @@ def run_ts_vectors() -> list[dict]:
 import fs from 'node:fs';
 import {
   DRAFT_SCHEDULE, createSeries, applyDraftAction, undoLastAction,
-  swapCurrentGameSides, recordGameResultAndAdvance, getCurrentGame,
+  swapCurrentGameSides, setFirstPickSide, recordGameResultAndAdvance, getCurrentGame,
   getAvailableChampions, assertSeriesInvariants
 } from './packages/draft-engine/src/index.ts';
 
@@ -119,6 +125,7 @@ for (const scenario of fixture.scenarios) {
     if (step.op === 'action') out = applyDraftAction(state, step.championId);
     else if (step.op === 'undo') out = undoLastAction(state);
     else if (step.op === 'swap_sides') out = swapCurrentGameSides(state);
+    else if (step.op === 'first_pick') out = setFirstPickSide(state, step.side);
     else out = recordGameResultAndAdvance(state, step.winnerTeamId, step.nextBlueTeamId);
     if (out.ok !== step.expectOk) throw new Error(`TS step mismatch in ${scenario.name}`);
     if (out.ok) {
@@ -139,6 +146,7 @@ for (const scenario of fixture.scenarios) {
   results.push({
     name: scenario.name,
     trace,
+    state,
     final: {
       teamAWins: state.teamAWins,
       teamBWins: state.teamBWins,

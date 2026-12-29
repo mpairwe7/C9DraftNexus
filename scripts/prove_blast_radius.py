@@ -27,6 +27,7 @@ from c9_draftnexus.draft_engine import (  # noqa: E402
     get_fearless_locked_set,
     get_next_step,
     record_game_result_and_advance,
+    set_first_pick_side,
     state_to_dict,
 )
 from c9_draftnexus.etl.export_frontend_snapshot import export_snapshot  # noqa: E402
@@ -389,6 +390,10 @@ def prove_snapshot_matches_live() -> str:
                 assert created.value is not None
                 state = created.value
                 while not state.completed:
+                    if not get_current_game(state).actions and rng.random() < 0.5:
+                        red_first = set_first_pick_side(state, "RED")
+                        assert red_first.value is not None
+                        state = red_first.value
                     if len(get_current_game(state).actions) == 20:
                         nxt = record_game_result_and_advance(state, rng.choice(["CLOUD9", opponent]))
                     else:

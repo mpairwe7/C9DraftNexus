@@ -39,7 +39,7 @@ flowchart TD
 
 ## Module Boundaries
 
-- `packages/draft-engine` — Zero-dependency pure TypeScript 20-step Bo5 Fearless state machine (`createSeries`, `applyDraftAction`, `undoLastAction`, `swapCurrentGameSides`, `recordGameResultAndAdvance`, `assertSeriesInvariants`).
+- `packages/draft-engine` — Zero-dependency pure TypeScript 20-step Bo5 Fearless state machine (`createSeries`, `applyDraftAction`, `undoLastAction`, `swapCurrentGameSides`, `setFirstPickSide`, `recordGameResultAndAdvance`, `assertSeriesInvariants`). Under 2026 First Selection either side can pick first, and the side that picks first also bans first. A game stores this as `firstPickSide`. The field is left out when Blue picks first, so drafts saved before the rule stay valid and need no migration.
 - `services/sessions-api` — Vercel Hono serverless API (`@neondatabase/serverless`) using atomic `client.transaction(...)` batches for `SET LOCAL statement_timeout = 5000`, `pg_advisory_xact_lock`, and conditional workspace-quota inserts (`50` max per `X-Workspace-Id`, `public-demo` read-only with `403` on delete). An optional `Idempotency-Key` becomes the row id, so retried saves are stored once. Lost connections and timeouts return `503`, which tells the client to save locally. Tests run the real SQL on PGlite. DDL in `src/schema.ts` is byte-normalized identical to `backend/sql/001_draft_sessions.sql` (Invariant #6).
 - `backend/src/c9_draftnexus/draft_engine.py` — Exact Python mirror verified against `shared/fixtures/fearless-bo5-vectors.json` via `scripts/check_parity.py`.
 - `backend/src/c9_draftnexus/db/neon.py` — `psycopg[binary]` Neon repository enforcing workspace isolation, strict lowercase UUIDs, `SET LOCAL statement_timeout = 5000` (PgBouncer-safe), advisory-locked quota checks, and Fearless invariant validation on read.
@@ -51,7 +51,7 @@ flowchart TD
 
 ## Fearless Bo5 Rules Contract
 
-1. **Schedule**: 20 actions per game: `6 bans (B,R,B,R,B,R) -> 6 picks (B,R,R,B,B,R) -> 4 bans (R,B,R,B) -> 4 picks (R,B,B,R)`.
+1. **Schedule**: 20 actions per game: `6 bans (B,R,B,R,B,R) -> 6 picks (B,R,R,B,B,R) -> 4 bans (R,B,R,B) -> 4 picks (R,B,B,R)`. When `firstPickSide` is `RED`, every side in that order is mirrored. Win probability and the series simulator do not use pick order, because the source data has no Red-first drafts to learn from.
 2. **Mutual lockouts**: Any champion picked by either team in Games `1..k-1` is blocked from both picks and bans in Game `k+`. Champions that were only banned remain eligible.
 3. **Side swaps**: `blueTeamId` and `redTeamId` swap per game independently of `teamAId` / `teamBId` series scores. Swaps mid-draft return `CANNOT_SWAP_IN_PROGRESS`.
 4. **Completion**: First team to 3 wins completes the series; `getAvailableChampions` returns `[]` once a game reaches 20 actions or the series finishes.

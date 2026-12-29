@@ -85,6 +85,15 @@ describe("live draft survives a page reload", () => {
     expect(after.demoBanner).toMatch(/restored/i);
   });
 
+  it("keeps Red picking first after a reload", async () => {
+    const before = await reloadStore();
+    before.getState().setFirstPick("RED");
+    before.getState().applyAction("Rumble");
+
+    const game = (await reloadStore()).getState().series.games[0];
+    expect(game).toMatchObject({ firstPickSide: "RED", redBans: ["Rumble"], blueBans: [] });
+  });
+
   it("starts fresh without a restore notice when nothing was drafted", async () => {
     (await reloadStore()).getState().announce("hello");
     expect((await reloadStore()).getState().demoBanner).toBeNull();
@@ -305,6 +314,7 @@ describe("live draft survives a page reload", () => {
 
     expect(store.getState().recoverySnapshot?.label).toBe("Game 1 result");
     store.getState().swapSides();
+    store.getState().setFirstPick("RED");
     store.getState().restoreRecoverySnapshot();
     expect(store.getState().series).toMatchObject({ teamAWins: 0, teamBWins: 0, currentGameIndex: 0 });
     expect(currentActions(store.getState().series)).toHaveLength(20);

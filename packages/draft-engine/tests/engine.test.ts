@@ -11,6 +11,7 @@ import {
   getNextStep,
   recordGameResultAndAdvance,
   replaySeriesActions,
+  setFirstPickSide,
   swapCurrentGameSides,
   undoLastAction,
 } from "../src/index.ts";
@@ -41,6 +42,8 @@ describe("Shared parity fixture vectors", () => {
         championId?: string;
         winnerTeamId?: string;
         nextBlueTeamId?: string;
+        side?: "BLUE" | "RED";
+        expectSide?: string;
         expectOk: boolean;
         expectError?: string;
         expectLockedInGame?: number;
@@ -55,6 +58,8 @@ describe("Shared parity fixture vectors", () => {
           res = undoLastAction(state);
         } else if (step.op === "swap_sides") {
           res = swapCurrentGameSides(state);
+        } else if (step.op === "first_pick") {
+          res = setFirstPickSide(state, step.side ?? "BLUE");
         } else {
           res = recordGameResultAndAdvance(state, step.winnerTeamId ?? "", step.nextBlueTeamId);
         }
@@ -66,6 +71,9 @@ describe("Shared parity fixture vectors", () => {
           if (!res.ok) return;
           state = res.value;
           expect(assertSeriesInvariants(state)).toEqual([]);
+          if (step.expectSide) {
+            expect(getCurrentGame(state).actions.at(-1)?.side).toBe(step.expectSide);
+          }
         } else {
           if (res.ok) return;
           if (step.expectError) {

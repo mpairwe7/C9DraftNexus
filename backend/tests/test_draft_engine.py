@@ -13,6 +13,7 @@ from c9_draftnexus.draft_engine import (
     get_current_game,
     get_fearless_locked_set,
     record_game_result_and_advance,
+    set_first_pick_side,
     state_from_dict,
     state_to_dict,
     swap_current_game_sides,
@@ -54,6 +55,8 @@ def test_shared_vectors_python() -> None:
                 out = undo_last_action(state)
             elif op == "swap_sides":
                 out = swap_current_game_sides(state)
+            elif op == "first_pick":
+                out = set_first_pick_side(state, step["side"])
             else:
                 out = record_game_result_and_advance(
                     state, step["winnerTeamId"], step.get("nextBlueTeamId")
@@ -65,6 +68,8 @@ def test_shared_vectors_python() -> None:
                 assert out.value is not None
                 state = out.value
                 assert assert_series_invariants(state) == []
+                if "expectSide" in step:
+                    assert get_current_game(state).actions[-1].side == step["expectSide"]
             else:
                 assert out.error is not None
                 if "expectError" in step:

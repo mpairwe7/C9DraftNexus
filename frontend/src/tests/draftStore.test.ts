@@ -1,4 +1,4 @@
-import { createSeries, getCurrentGame } from "@c9/draft-engine";
+import { createSeries, getCurrentGame, getNextStep } from "@c9/draft-engine";
 import { beforeEach, describe, expect, it } from "vitest";
 import { DEMO_SNAPSHOT } from "../api/demoSnapshot.ts";
 import type { DraftSessionDetail } from "../api/types.ts";
@@ -70,6 +70,19 @@ describe("draftStore", () => {
     useDraftStore.getState().undo();
     expect(getCurrentGame(useDraftStore.getState().series).actions).toHaveLength(0);
     expect(useDraftStore.getState().lastError).toBeNull();
+  });
+
+  it("lets Red pick first until the draft starts, and offers that choice back after a reset", () => {
+    const store = useDraftStore.getState;
+    store().setFirstPick("RED");
+    expect(getNextStep(store().series)).toMatchObject({ side: "RED", action: "BAN", teamId: "TL" });
+    expect(store().lastAnnouncement).toBe("TL (Red) picks first.");
+    store().resetSeries();
+    store().restoreRecoverySnapshot();
+    store().applyAction("Azir");
+    store().setFirstPick("BLUE");
+    expect(store().lastError?.code).toBe("CANNOT_SWAP_IN_PROGRESS");
+    expect(getCurrentGame(store().series).redBans).toEqual(["Azir"]);
   });
 
   it("rejects unsupported opponents, teamAId, mismatched opponentId, and empty patchWindow in loadSavedSession without mutating state", () => {

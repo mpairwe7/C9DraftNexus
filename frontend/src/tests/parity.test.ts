@@ -5,6 +5,7 @@ import {
   getAvailableChampions,
   getCurrentGame,
   recordGameResultAndAdvance,
+  setFirstPickSide,
   swapCurrentGameSides,
   undoLastAction,
 } from "@c9/draft-engine";
@@ -30,6 +31,7 @@ describe("Frontend @c9/draft-engine parity", () => {
           championId?: string;
           winnerTeamId?: string;
           nextBlueTeamId?: string;
+          side?: "BLUE" | "RED";
           expectOk: boolean;
           expectError?: string;
         };
@@ -40,7 +42,9 @@ describe("Frontend @c9/draft-engine parity", () => {
               ? undoLastAction(state)
               : step.op === "swap_sides"
                 ? swapCurrentGameSides(state)
-                : recordGameResultAndAdvance(state, step.winnerTeamId ?? "", step.nextBlueTeamId);
+                : step.op === "first_pick"
+                  ? setFirstPickSide(state, step.side ?? "BLUE")
+                  : recordGameResultAndAdvance(state, step.winnerTeamId ?? "", step.nextBlueTeamId);
         expect(out.ok).toBe(step.expectOk);
         if (out.ok) {
           state = out.value;
