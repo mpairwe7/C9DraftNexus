@@ -1,4 +1,4 @@
-import { DRAFT_SCHEDULE, getStepSpec } from "./schedule.ts";
+import { DRAFT_SCHEDULE, getFirstPickSide, getStepSpec } from "./schedule.ts";
 import type {
   CreateSeriesParams,
   DraftActionRecord,
@@ -9,6 +9,7 @@ import type {
   DraftStepSpec,
   FearlessLockoutEntry,
   ReplayEvent,
+  Side,
 } from "./types.ts";
 
 function err<T>(error: DraftError): DraftResult<T> {
@@ -101,7 +102,7 @@ export function getNextStep(state: DraftSeriesState): (DraftStepSpec & { teamId:
   if (game.completed) {
     return null;
   }
-  const spec = getStepSpec(game.actions.length);
+  const spec = getStepSpec(game.actions.length, getFirstPickSide(game));
   if (!spec) {
     return null;
   }
@@ -185,7 +186,7 @@ export function applyDraftAction(
     });
   }
 
-  const spec = getStepSpec(game.actions.length);
+  const spec = getStepSpec(game.actions.length, getFirstPickSide(game));
   if (!spec) {
     return err({
       code: "GAME_ALREADY_COMPLETE",
@@ -320,6 +321,38 @@ export function swapCurrentGameSides(state: DraftSeriesState): DraftResult<Draft
   );
 }
 
+export function setFirstPickSide(state: DraftSeriesState, side: Side): DraftResult<DraftSeriesState> {
+  if (state.completed) {
+    return err({
+      code: "SERIES_ALREADY_COMPLETE",
+      message: "Cannot change pick order after the Bo5 series has completed.",
+    });
+  }
+  const game = getCurrentGame(state);
+  if (game.completed) {
+    return err({
+      code: "GAME_ALREADY_COMPLETE",
+      message: `Cannot change pick order after Game ${game.gameNumber} has completed.`,
+    });
+  }
+  if (game.actions.length > 0) {
+    return err({
+      code: "CANNOT_SWAP_IN_PROGRESS",
+      message: `Cannot change pick order once Game ${game.gameNumber} draft has started.`,
+    });
+  }
+
+  const { firstPickSide: _previous, ...rest } = game;
+  const nextGame: DraftGameState = Object.freeze(side === "RED" ? { ...rest, firstPickSide: side } : rest);
+  const nextGames = state.games.map((item, idx) => (idx === state.currentGameIndex ? nextGame : item));
+  return ok(
+    Object.freeze({
+      ...state,
+      games: Object.freeze(nextGames),
+    }),
+  );
+}
+
 export function recordGameResultAndAdvance(
   state: DraftSeriesState,
   winnerTeamId: string,
@@ -427,6 +460,8 @@ export function replaySeriesActions(
       result = undoLastAction(current);
     } else if (event.op === "swap_sides") {
       result = swapCurrentGameSides(current);
+    } else if (event.op === "first_pick") {
+      result = setFirstPickSide(current, event.side);
     } else {
       result = recordGameResultAndAdvance(current, event.winnerTeamId, event.nextBlueTeamId);
     }

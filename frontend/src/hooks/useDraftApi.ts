@@ -1,4 +1,4 @@
-import type { DraftSeriesState } from "@c9/draft-engine";
+import { getFirstPickSide, type DraftSeriesState } from "@c9/draft-engine";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import {
@@ -23,6 +23,7 @@ export function useRecommendationsQuery(series: DraftSeriesState, patchWindow: s
       series.seriesId,
       series.currentGameIndex,
       currentGame?.blueTeamId,
+      currentGame && getFirstPickSide(currentGame),
       actionKey,
       lockoutKey,
       patchWindow,
@@ -89,6 +90,7 @@ export function useSimulationQuery(series: DraftSeriesState, patchWindow: string
       series.teamBWins,
       series.currentGameIndex,
       currentGame?.blueTeamId,
+      currentGame && getFirstPickSide(currentGame),
       actionKey,
       patchWindow,
       seed,

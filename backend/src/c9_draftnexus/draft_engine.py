@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 Side = Literal["BLUE", "RED"]
@@ -39,6 +39,7 @@ class DraftGameState:
     red_picks: tuple[str, ...]
     winner_team_id: str | None
     completed: bool
+    first_pick_side: Side = "BLUE"
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,11 @@ DRAFT_SCHEDULE: tuple[DraftStepSpec, ...] = (
 )
 
 
+RED_FIRST_SCHEDULE: tuple[DraftStepSpec, ...] = tuple(
+    replace(step, side="RED" if step.side == "BLUE" else "BLUE") for step in DRAFT_SCHEDULE
+)
+
+
 def _ok(state: DraftSeriesState) -> DraftResult:
     return DraftResult(ok=True, value=state)
 
@@ -149,9 +155,10 @@ def _resolve_sides(team_a_id: str, team_b_id: str, blue_team_id: str | None) -> 
     return None
 
 
-def get_step_spec(step_index: int) -> DraftStepSpec | None:
-    if 0 <= step_index < len(DRAFT_SCHEDULE):
-        return DRAFT_SCHEDULE[step_index]
+def get_step_spec(step_index: int, first_pick_side: Side = "BLUE") -> DraftStepSpec | None:
+    schedule = RED_FIRST_SCHEDULE if first_pick_side == "RED" else DRAFT_SCHEDULE
+    if 0 <= step_index < len(schedule):
+        return schedule[step_index]
     return None
 
 
@@ -203,7 +210,7 @@ def get_next_step(state: DraftSeriesState) -> tuple[DraftStepSpec, str] | None:
     game = get_current_game(state)
     if game.completed:
         return None
-    spec = get_step_spec(len(game.actions))
+    spec = get_step_spec(len(game.actions), game.first_pick_side)
     if spec is None:
         return None
     team_id = game.blue_team_id if spec.side == "BLUE" else game.red_team_id
@@ -267,7 +274,7 @@ def apply_draft_action(state: DraftSeriesState, champion_id: str) -> DraftResult
             champion_id=champion_id,
         )
 
-    spec = get_step_spec(len(game.actions))
+    spec = get_step_spec(len(game.actions), game.first_pick_side)
     if spec is None:
         return _err(
             "GAME_ALREADY_COMPLETE",
@@ -288,6 +295,7 @@ def apply_draft_action(state: DraftSeriesState, champion_id: str) -> DraftResult
         red_picks=game.red_picks + ((champion_id,) if spec.side == "RED" and spec.action == "PICK" else ()),
         winner_team_id=game.winner_team_id,
         completed=game.completed,
+        first_pick_side=game.first_pick_side,
     )
     games = list(state.games)
     games[state.current_game_index] = next_game
@@ -330,6 +338,7 @@ def undo_last_action(state: DraftSeriesState) -> DraftResult:
         red_picks=game.red_picks[:-1] if last.side == "RED" and last.action == "PICK" else game.red_picks,
         winner_team_id=game.winner_team_id,
         completed=game.completed,
+        first_pick_side=game.first_pick_side,
     )
     games = list(state.games)
     games[state.current_game_index] = next_game
@@ -374,6 +383,7 @@ def swap_current_game_sides(state: DraftSeriesState) -> DraftResult:
         red_picks=game.red_picks,
         winner_team_id=game.winner_team_id,
         completed=game.completed,
+        first_pick_side=game.first_pick_side,
     )
     games = list(state.games)
     games[state.current_game_index] = swapped
@@ -393,6 +403,25 @@ def swap_current_game_sides(state: DraftSeriesState) -> DraftResult:
             winner_team_id=state.winner_team_id,
         )
     )
+
+
+def set_first_pick_side(state: DraftSeriesState, side: Side) -> DraftResult:
+    if state.completed:
+        return _err("SERIES_ALREADY_COMPLETE", "Cannot change pick order after the Bo5 series has completed.")
+    game = get_current_game(state)
+    if game.completed:
+        return _err(
+            "GAME_ALREADY_COMPLETE",
+            f"Cannot change pick order after Game {game.game_number} has completed.",
+        )
+    if game.actions:
+        return _err(
+            "CANNOT_SWAP_IN_PROGRESS",
+            f"Cannot change pick order once Game {game.game_number} draft has started.",
+        )
+    games = list(state.games)
+    games[state.current_game_index] = replace(game, first_pick_side=side)
+    return _ok(replace(state, games=tuple(games)))
 
 
 def record_game_result_and_advance(
@@ -435,6 +464,7 @@ def record_game_result_and_advance(
         red_picks=game.red_picks,
         winner_team_id=winner_team_id,
         completed=True,
+        first_pick_side=game.first_pick_side,
     )
     team_a_wins = state.team_a_wins + (1 if winner_team_id == state.team_a_id else 0)
     team_b_wins = state.team_b_wins + (1 if winner_team_id == state.team_b_id else 0)
@@ -519,7 +549,7 @@ def assert_series_invariants(state: DraftSeriesState) -> list[str]:
         seen_in_game: set[str] = set()
         picked_in_game: list[str] = []
         for idx, action in enumerate(game.actions):
-            spec = get_step_spec(idx)
+            spec = get_step_spec(idx, game.first_pick_side)
             if spec is None:
                 violations.append(f"Game {game.game_number} exceeded 20 actions at index {idx}.")
                 continue
@@ -621,6 +651,7 @@ def state_to_dict(state: DraftSeriesState) -> dict[str, Any]:
                 "gameNumber": g.game_number,
                 "blueTeamId": g.blue_team_id,
                 "redTeamId": g.red_team_id,
+                **({"firstPickSide": "RED"} if g.first_pick_side == "RED" else {}),
                 "actions": [
                     {
                         "stepIndex": a.step_index,
@@ -685,6 +716,7 @@ def state_from_dict(data: dict[str, Any]) -> DraftSeriesState:
                 red_picks=tuple(g["redPicks"]),
                 winner_team_id=g.get("winnerTeamId"),
                 completed=bool(g.get("completed", False)),
+                first_pick_side=g.get("firstPickSide", "BLUE"),
             )
             for g in data["games"]
         ),

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from c9_draftnexus.api.app import create_app
 from c9_draftnexus.api.routes import build_instant_demo_state
@@ -21,6 +22,12 @@ from c9_draftnexus.db.neon import (
     _as_int,
     _parse_uuid,
     _row_to_detail,
+)
+from c9_draftnexus.draft_engine import (
+    apply_draft_action,
+    create_series,
+    set_first_pick_side,
+    state_to_dict,
 )
 from c9_draftnexus.models import DraftSeriesStateModel, DraftSessionDetail, DraftSessionSummary
 
@@ -378,6 +385,37 @@ def test_sessions_crud_workspace_isolation_and_validation() -> None:
         assert client.get("/api/sessions", headers={"X-Workspace-Id": WS_A}).status_code == 503
         repo.fail_next = SessionIntegrityError("corrupt row")
         assert client.get(f"/api/sessions/{DEMO_ID}", headers={"X-Workspace-Id": WS_A}).status_code == 500
+
+
+def test_red_first_pick_round_trips_and_contradictions_are_rejected() -> None:
+    app = create_app(session_repo=FakeSessionRepo(configured=True))
+    with TestClient(app) as client:
+        pool = [c["championId"] for c in client.get("/api/demo/bootstrap").json()["championCatalog"]]
+        created = create_series("red-first", "CLOUD9", "TL", pool)
+        assert created.value is not None
+        assert "firstPickSide" not in state_to_dict(created.value)["games"][0]
+        red_first = set_first_pick_side(created.value, "RED")
+        assert red_first.value is not None
+        banned = apply_draft_action(red_first.value, "Azir")
+        assert banned.value is not None
+        state = state_to_dict(banned.value)
+
+        def save(payload: dict) -> Response:
+            return client.post(
+                "/api/sessions", headers={"X-Workspace-Id": WS_A}, json={"title": "Red first", "state": payload}
+            )
+
+        saved = save(state)
+        assert saved.status_code == 201
+        assert saved.json()["state"] == state
+        recs = client.post("/api/draft/recommend", json={"state": state, "targetTeamId": "CLOUD9"}).json()
+        assert (recs["nextSide"], recs["nextTeamId"]) == ("BLUE", "CLOUD9")
+        brief = client.post("/api/export/brief", json={"state": state, "targetTeamId": "CLOUD9"}).json()
+        assert "Red, Red picks first" in brief["markdown"]
+
+        for bad, status in (("BLUE", 400), ("GREEN", 422), (None, 422)):
+            game = {**state["games"][0], "firstPickSide": bad}
+            assert save({**state, "games": [game]}).status_code == status, bad
 
 
 def test_sessions_return_503_when_database_unconfigured() -> None:

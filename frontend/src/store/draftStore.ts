@@ -3,11 +3,14 @@ import {
   assertSeriesInvariants,
   createSeries,
   getCurrentGame,
+  getFirstPickSide,
   recordGameResultAndAdvance,
+  setFirstPickSide,
   swapCurrentGameSides,
   undoLastAction,
   type DraftError,
   type DraftSeriesState,
+  type Side,
 } from "@c9/draft-engine";
 import { create } from "zustand";
 import { DEMO_SNAPSHOT } from "../api/demoSnapshot.ts";
@@ -51,7 +54,8 @@ function hasRecoverableState(series: DraftSeriesState): boolean {
   return (
     current.actions.length > 0 ||
     series.currentGameIndex > 0 ||
-    current.blueTeamId !== series.teamAId
+    current.blueTeamId !== series.teamAId ||
+    getFirstPickSide(current) === "RED"
   );
 }
 
@@ -124,6 +128,7 @@ export interface DraftStore {
   applySeriesBatch: (nextSeries: DraftSeriesState, label: string) => void;
   undo: () => void;
   swapSides: () => void;
+  setFirstPick: (side: Side) => void;
   completeGame: (winnerTeamId: string) => void;
   loadInstantDemo: () => void;
   loadSavedSession: (session: DraftSessionDetail) => string | null;
@@ -275,6 +280,29 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
       viewedGameIndex: null,
       lastError: null,
       lastAnnouncement: `Sides swapped. ${game.blueTeamId} on Blue, ${game.redTeamId} on Red.`,
+      announcementSeq: prev.announcementSeq + 1,
+    });
+  },
+
+  setFirstPick: (side) => {
+    const prev = get();
+    if (prev.viewedGameIndex !== null) return;
+    const res = setFirstPickSide(prev.series, side);
+    if (!res.ok) {
+      set({
+        lastError: res.error,
+        lastAnnouncement: `${res.error.code}: ${res.error.message}`,
+        announcementSeq: prev.announcementSeq + 1,
+      });
+      return;
+    }
+    const game = getCurrentGame(res.value);
+    const [team, label] = side === "RED" ? [game.redTeamId, "Red"] : [game.blueTeamId, "Blue"];
+    set({
+      series: res.value,
+      lastError: null,
+      recoverySnapshot: null,
+      lastAnnouncement: `${team} (${label}) picks first.`,
       announcementSeq: prev.announcementSeq + 1,
     });
   },

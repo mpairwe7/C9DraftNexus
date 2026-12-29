@@ -5,6 +5,7 @@ import {
   type DraftGameState,
   type DraftSeriesState,
   type FearlessLockoutEntry,
+  type Side,
 } from "@c9/draft-engine";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -72,6 +73,7 @@ const GAME_KEYS = new Set([
   "gameNumber",
   "blueTeamId",
   "redTeamId",
+  "firstPickSide",
   "actions",
   "blueBans",
   "redBans",
@@ -145,6 +147,10 @@ function isStringArray(value: unknown, min: number, max: number, itemMax: number
   return value.every((item) => isBoundedString(item, 1, itemMax));
 }
 
+function isOptionalSide(value: unknown): value is Side | undefined {
+  return value === undefined || value === "BLUE" || value === "RED";
+}
+
 function isActionRecord(value: unknown): value is DraftActionRecord {
   if (!isPlainObject(value) || !hasOnlyKeys(value, ACTION_KEYS)) return false;
   return (
@@ -162,6 +168,7 @@ function isGameState(value: unknown): value is DraftGameState {
     !isBoundedInt(value.gameNumber, 1, 5) ||
     !isBoundedString(value.blueTeamId, 1, 32) ||
     !isBoundedString(value.redTeamId, 1, 32) ||
+    !isOptionalSide(value.firstPickSide) ||
     !Array.isArray(value.actions) ||
     value.actions.length > 20 ||
     !value.actions.every(isActionRecord) ||

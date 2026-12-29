@@ -452,7 +452,8 @@ def export_brief(request: Request, body: ExportBriefRequest) -> ExportBriefRespo
         "",
         f"- Generated: `{ts}`",
         f"- Series Score: **{engine_state.team_a_id} {engine_state.team_a_wins} – {engine_state.team_b_wins} {engine_state.team_b_id}**",
-        f"- Current Game: **Game {game.game_number}** (`{game.blue_team_id}` Blue vs `{game.red_team_id}` Red)",
+        f"- Current Game: **Game {game.game_number}** (`{game.blue_team_id}` Blue vs `{game.red_team_id}` Red, "
+        f"{game.first_pick_side.title()} picks first)",
         f"- Filter Window: `{body.patchWindow}`",
         f"- Live Win Probability: **{game.blue_team_id} {recs.winProb.blueWinProb:.1%}** vs **{game.red_team_id} {recs.winProb.redWinProb:.1%}** (n={recs.winProb.sampleSize})",
         *_model_skill_lines(recs.winProb),

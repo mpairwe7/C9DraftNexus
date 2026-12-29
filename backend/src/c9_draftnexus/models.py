@@ -48,6 +48,7 @@ class DraftGameStateModel(BaseModel):
     gameNumber: int = Field(ge=1, le=5)
     blueTeamId: str = Field(min_length=1, max_length=32)
     redTeamId: str = Field(min_length=1, max_length=32)
+    firstPickSide: Side = Field(default="BLUE", exclude_if=lambda side: side == "BLUE")
     actions: list[DraftActionRecordModel] = Field(max_length=20)
     blueBans: list[str] = Field(max_length=5)
     redBans: list[str] = Field(max_length=5)

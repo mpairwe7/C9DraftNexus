@@ -128,6 +128,7 @@ export function App() {
       applySeriesBatch: s.applySeriesBatch,
       undo: s.undo,
       swapSides: s.swapSides,
+      setFirstPick: s.setFirstPick,
       completeGame: s.completeGame,
       loadInstantDemo: s.loadInstantDemo,
       loadSavedSession: s.loadSavedSession,
@@ -878,6 +879,7 @@ export function App() {
                   onViewGame={draft.setViewedGameIndex}
                   onUndo={draft.undo}
                   onSwapSides={draft.swapSides}
+                  onSetFirstPick={draft.setFirstPick}
                   onCompleteGame={draft.completeGame}
                   onAiStep={handleAiStep}
                   onAutoFillGame={handleAutoFillGame}

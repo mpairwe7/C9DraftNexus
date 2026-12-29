@@ -22,6 +22,8 @@ export type DraftGameState = Readonly<{
   gameNumber: number;
   blueTeamId: string;
   redTeamId: string;
+  /** Omitted when Blue picks first, so drafts stored before 2026 First Selection stay valid. */
+  firstPickSide?: Side;
   actions: readonly DraftActionRecord[];
   blueBans: readonly string[];
   redBans: readonly string[];
@@ -89,4 +91,5 @@ export type ReplayEvent =
   | Readonly<{ op: "action"; championId: string }>
   | Readonly<{ op: "undo" }>
   | Readonly<{ op: "swap_sides" }>
+  | Readonly<{ op: "first_pick"; side: Side }>
   | Readonly<{ op: "complete_game"; winnerTeamId: string; nextBlueTeamId?: string }>;
