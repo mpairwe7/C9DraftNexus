@@ -301,7 +301,6 @@ export const useDraftStore = create<DraftStore>((set, get) => ({
     set({
       series: res.value,
       lastError: null,
-      recoverySnapshot: null,
       lastAnnouncement: `${team} (${label}) picks first.`,
       announcementSeq: prev.announcementSeq + 1,
     });

@@ -51,7 +51,7 @@ flowchart TD
 
 ## Fearless Bo5 Rules Contract
 
-1. **Schedule**: 20 actions per game: `6 bans (B,R,B,R,B,R) -> 6 picks (B,R,R,B,B,R) -> 4 bans (R,B,R,B) -> 4 picks (R,B,B,R)`.
+1. **Schedule**: 20 actions per game: `6 bans (B,R,B,R,B,R) -> 6 picks (B,R,R,B,B,R) -> 4 bans (R,B,R,B) -> 4 picks (R,B,B,R)`. When `firstPickSide` is `RED`, every side in that order is mirrored. Win probability and the series simulator do not use pick order, because the source data has no Red-first drafts to learn from.
 2. **Mutual lockouts**: Any champion picked by either team in Games `1..k-1` is blocked from both picks and bans in Game `k+`. Champions that were only banned remain eligible.
 3. **Side swaps**: `blueTeamId` and `redTeamId` swap per game independently of `teamAId` / `teamBId` series scores. Swaps mid-draft return `CANNOT_SWAP_IN_PROGRESS`.
 4. **Completion**: First team to 3 wins completes the series; `getAvailableChampions` returns `[]` once a game reaches 20 actions or the series finishes.

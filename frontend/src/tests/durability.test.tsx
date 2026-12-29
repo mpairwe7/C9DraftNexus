@@ -314,6 +314,7 @@ describe("live draft survives a page reload", () => {
 
     expect(store.getState().recoverySnapshot?.label).toBe("Game 1 result");
     store.getState().swapSides();
+    store.getState().setFirstPick("RED");
     store.getState().restoreRecoverySnapshot();
     expect(store.getState().series).toMatchObject({ teamAWins: 0, teamBWins: 0, currentGameIndex: 0 });
     expect(currentActions(store.getState().series)).toHaveLength(20);
