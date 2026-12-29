@@ -186,6 +186,7 @@ class WinProbEstimate(BaseModel):
     sampleSize: int = Field(ge=0)
     modelSource: str
     cvBrierScore: float | None = None
+    baselineBrierScore: float | None = None
 
 
 class RecommendRequest(BaseModel):

@@ -1,16 +1,7 @@
 import { Activity, RefreshCw } from "lucide-react";
 import { memo, useMemo } from "react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import type { SimulateResponse } from "../api/types.ts";
-import { useThemePalette } from "../store/uiStore.ts";
+import { LazyScoreChart } from "./LazyCharts.tsx";
 
 interface SeriesSimulatorProps {
   data: SimulateResponse | null;
@@ -23,7 +14,6 @@ export const SeriesSimulator = memo(function SeriesSimulator({
   loading,
   onRerun,
 }: SeriesSimulatorProps) {
-  const palette = useThemePalette();
 
   const distData = useMemo(
     () =>
@@ -93,23 +83,7 @@ export const SeriesSimulator = memo(function SeriesSimulator({
               .join(", ")}`}
             className="h-36 w-full"
           >
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={distData} margin={{ top: 4, right: 8, left: -24, bottom: 0 }}>
-                <CartesianGrid stroke={palette.chartGrid} strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="score" tick={{ fill: palette.chartAxis, fontSize: 11 }} />
-                <YAxis tick={{ fill: palette.chartAxis, fontSize: 10 }} unit="%" />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: palette.panel,
-                    border: `1px solid ${palette.lineStrong}`,
-                    borderRadius: "6px",
-                    fontSize: "12px",
-                    color: palette.ink,
-                  }}
-                />
-                <Bar dataKey="pct" name="Probability %" fill={palette.c9} radius={[3, 3, 0, 0]} isAnimationActive={false} />
-              </BarChart>
-            </ResponsiveContainer>
+            <LazyScoreChart data={distData} />
           </div>
 
           <div className="space-y-2 border-t border-line pt-3">

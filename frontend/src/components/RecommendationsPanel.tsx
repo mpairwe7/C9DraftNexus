@@ -52,7 +52,7 @@ export function RecommendationsPanel({
     const map = new Map<string, WhatIfPreview>();
     if (!dataMatchesStep || !data || !nextStep) return map;
     const isBlue = nextStep.side === "BLUE";
-    const baseBlue = estimateBlueWinProbFromPicks(game.bluePicks, game.redPicks, opponentId);
+    const baseBlue = estimateBlueWinProbFromPicks(game.bluePicks, game.redPicks, opponentId, game.gameNumber);
     const allyPicks = isBlue ? game.bluePicks : game.redPicks;
     const oppPicks = isBlue ? game.redPicks : game.bluePicks;
     const allyRoles = new Set<Role>();
@@ -70,7 +70,7 @@ export function RecommendationsPanel({
       if (nextStep.action === "PICK") {
         const nextBluePicks = isBlue ? [...game.bluePicks, item.championId] : game.bluePicks;
         const nextRedPicks = isBlue ? game.redPicks : [...game.redPicks, item.championId];
-        const projBlue = estimateBlueWinProbFromPicks(nextBluePicks, nextRedPicks, opponentId);
+        const projBlue = estimateBlueWinProbFromPicks(nextBluePicks, nextRedPicks, opponentId, game.gameNumber);
         const sideBase = isBlue ? baseBlue : 1 - baseBlue;
         const sideProj = isBlue ? projBlue : 1 - projBlue;
         const shiftPp = (sideProj - sideBase) * 100;
@@ -83,8 +83,8 @@ export function RecommendationsPanel({
           summary: `What-if: Proj ${nextStep.teamId} ${(sideProj * 100).toFixed(1)}% (${shiftStr}) · ${roleNote}`,
           detail:
             tags.length > 0
-              ? `Offline 14.22-14.24 pick heuristic · Adds ${tags.join(", ")} tags`
-              : "Offline 14.22-14.24 pick heuristic · Neutral comp profile",
+              ? `14.22-14.24 win model · Adds ${tags.join(", ")} tags`
+              : "14.22-14.24 win model · Neutral comp profile",
         });
       } else {
         const oppTeam = isBlue ? game.redTeamId : game.blueTeamId;
@@ -100,7 +100,7 @@ export function RecommendationsPanel({
       }
     }
     return map;
-  }, [dataMatchesStep, data, nextStep, game.bluePicks, game.redPicks, game.blueTeamId, game.redTeamId, opponentId]);
+  }, [dataMatchesStep, data, nextStep, game.bluePicks, game.redPicks, game.blueTeamId, game.redTeamId, game.gameNumber, opponentId]);
 
   return (
     <section

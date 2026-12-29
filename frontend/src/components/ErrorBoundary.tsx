@@ -1,5 +1,6 @@
 import { AlertTriangle, RotateCcw, Trash2 } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { clearDraftAndPreferences } from "../store/browserStorage.ts";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -10,19 +11,8 @@ interface ErrorBoundaryState {
   message: string;
 }
 
-function clearSavedPreferences() {
-  try {
-    const keys: string[] = [];
-    for (let i = 0; i < window.localStorage.length; i += 1) {
-      const k = window.localStorage.key(i);
-      if (k && k.startsWith("c9-dn-")) keys.push(k);
-    }
-    for (const k of keys) {
-      window.localStorage.removeItem(k);
-    }
-  } catch (err) {
-    console.warn("Unable to clear saved preferences:", err);
-  }
+function handleClearAndReload() {
+  clearDraftAndPreferences();
   window.location.reload();
 }
 
@@ -49,7 +39,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <AlertTriangle className="h-5 w-5" aria-hidden="true" />
             <h1 className="text-base font-semibold text-ink">Interface Recovery</h1>
           </div>
-          <p className="mb-4 text-xs text-ink-muted">{this.state.message}</p>
+          <p className="mb-2 text-xs text-ink-muted">{this.state.message}</p>
+          <p className="mb-4 text-xs text-ink-muted">
+            Reload first; your draft in progress is restored. If this screen returns, clear the
+            current draft. Saved drafts are kept either way.
+          </p>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -61,11 +55,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             </button>
             <button
               type="button"
-              onClick={clearSavedPreferences}
+              onClick={handleClearAndReload}
               className="ds-btn ds-btn-subtle"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Clear Preferences &amp; Reload
+              Clear Current Draft &amp; Reload
             </button>
           </div>
         </div>

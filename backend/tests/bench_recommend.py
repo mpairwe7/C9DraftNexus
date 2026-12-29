@@ -113,6 +113,8 @@ async def run_benchmark() -> None:
         print(f"ERRORS: {errors} | VERIFIED_RECS: {work_items_verified}")
         print("PROFILE_TOP_HOTSPOTS:")
         print(buf.getvalue().strip())
+        if verdict == "FAIL":
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":

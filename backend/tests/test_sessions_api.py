@@ -14,6 +14,7 @@ from c9_draftnexus.config import Settings
 from c9_draftnexus.db.neon import (
     PUBLIC_DEMO_WORKSPACE,
     DeleteOutcome,
+    IdempotencyConflictError,
     NeonDraftSessionRepository,
     SessionIntegrityError,
     WorkspaceQuotaError,
@@ -94,6 +95,7 @@ class FakeSessionRepo:
     def create_session(
         self,
         *,
+        session_id: uuid.UUID,
         workspace_id: str,
         title: str,
         opponent_id: str,
@@ -107,10 +109,16 @@ class FakeSessionRepo:
         state: DraftSeriesStateModel,
     ) -> DraftSessionDetail:
         self._maybe_fail()
+        sid = str(session_id)
+        if sid in self._rows:
+            owner, existing = self._rows[sid]
+            saved = (owner, existing.title, existing.patchWindow, existing.coachNotes, existing.state)
+            if saved == (workspace_id, title, patch_window, coach_notes, state):
+                return existing
+            raise IdempotencyConflictError
         owned = sum(1 for owner, _ in self._rows.values() if owner == workspace_id)
         if owned >= 50:
             raise WorkspaceQuotaError("Workspace session limit reached (50 max).")
-        sid = str(uuid.uuid4())
         now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         detail = DraftSessionDetail(
             id=sid,
@@ -324,6 +332,22 @@ def test_sessions_crud_workspace_isolation_and_validation() -> None:
             == 413
         )
 
+        assert listed_a.headers["Cache-Control"] == "private, no-store"
+        assert client.get("/api/sessions", params={"limit": "10\n"}).status_code == 400
+        assert client.get("/api/sessions", params={"limit": "\uff11\uff10"}).status_code == 400
+
+        idem = {"X-Workspace-Id": WS_B, "Idempotency-Key": str(uuid.uuid4())}
+        retry_body = {"title": "Retry me", "patchWindow": "14.24", "state": demo_state.model_dump()}
+        first, second = (client.post("/api/sessions", headers=idem, json=retry_body) for _ in range(2))
+        assert first.status_code == second.status_code == 201
+        assert first.json() == second.json()
+        assert first.json()["id"] == idem["Idempotency-Key"]
+        for change in ({"title": "Different"}, {"coachNotes": "Different"}, {"patchWindow": "14.23"}):
+            reused = client.post("/api/sessions", headers=idem, json={**retry_body, **change})
+            assert reused.status_code == 422, change
+        bad_key = client.post("/api/sessions", headers={**idem, "Idempotency-Key": "nope"}, json=retry_body)
+        assert bad_key.status_code == 400
+
         for idx in range(49):
             res = client.post(
                 "/api/sessions",
@@ -362,7 +386,9 @@ def test_sessions_return_503_when_database_unconfigured() -> None:
     with TestClient(app) as client:
         assert client.get("/api/health").json()["databaseConfigured"] is False
         assert client.get("/api/sessions/health").json()["provider"] == "none"
-        assert client.get("/api/sessions").status_code == 503
+        unconfigured = client.get("/api/sessions")
+        assert unconfigured.status_code == 503
+        assert unconfigured.json()["detail"]["code"] == "database_unconfigured"
         assert client.get(f"/api/sessions/{uuid.uuid4()}").status_code == 503
         assert client.delete(f"/api/sessions/{uuid.uuid4()}", headers={"X-Workspace-Id": WS_A}).status_code == 503
 

@@ -64,6 +64,7 @@ def build_valorant_scouting(
         SELECT map_name, comp_json
         FROM val_maps
         WHERE team_id = ?
+        ORDER BY series_id, game_number, map_name
         """,
         [opponent_id],
     ).fetchall()
@@ -107,6 +108,7 @@ def build_valorant_scouting(
             op_zones_json
         FROM val_maps
         WHERE team_id = ? AND map_name = ?
+        ORDER BY series_id, game_number
         """,
         [opponent_id, target_map],
     ).fetchall()
@@ -222,7 +224,7 @@ def build_valorant_scouting(
         FROM val_maps
         WHERE team_id = ? AND map_name = ?
         GROUP BY comp_json
-        ORDER BY played DESC
+        ORDER BY played DESC, comp_json
         """,
         [opponent_id, target_map],
     ).fetchall()

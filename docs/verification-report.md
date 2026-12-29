@@ -1,6 +1,24 @@
 # Verification Report — C9 DraftNexus
 
-Measured on branch `feat/close-audit-gaps` prior to PR #8 merge and Vercel production redeploy.
+## Reliability Audit (PR #9)
+
+An audit of PRs #1 to #8 ran the test suites, compared the TypeScript and Python recommenders on random drafts, and drove the production site in a browser. These defects were confirmed and fixed.
+
+| Defect | Before | After |
+|---|---|---|
+| Snapshot and live win probability used different formulas | Favourite differed in 80 of 340 random draft states, by up to 20.3 points | Match to within 0.02 points in 320 states (Invariant #8) |
+| Win model described as calibrated | Cross-validated Brier 0.2555, worse than guessing the base rate (0.2499) | The UI and coach brief state this next to the estimate |
+| Scouting queries broke ties at random | Repeated queries returned different champions | Identical rows on every query |
+| Reload during a draft | Step 20 went back to step 1 | Draft, opponent, and patch restored |
+| Wrong winner clicked | Could not be undone | Undo banner |
+| Missing scouting API in production | Two 404s per draft step, 327 to 870 ms to the next recommendation | No API calls while drafting |
+| Save committed but the reply was lost, cut off, or a server error, and the coach saved again | Two copies of the draft | One copy, also when the first save fell back to the browser |
+| Browser offline | Recommendations stuck on the previous step, saves never finished | Snapshot recommendations and local saves |
+| Share link failed or was cancelled, then a reload | The linked draft replaced the coach's work | The coach's draft is restored |
+| Clear Preferences on the crash screen | Deleted saved drafts and the workspace key | Keeps both |
+| Startup JavaScript | 297 kB gzipped | 160 kB gzipped |
+
+The sections below were measured for PR #8.
 
 ## Summary Across Five Engineering Goals
 
@@ -27,7 +45,7 @@ Measured on branch `feat/close-audit-gaps` prior to PR #8 merge and Vercel produ
 ## Honest ML Calibration Report
 
 - Validation scheme: 5-fold `StratifiedGroupKFold` grouped by `series_id`, computing champion `(picks, wins)` strictly inside each fold's training split with leave-one-out smoothing on training rows.
-- Measured out-of-fold Brier score on the 204-game seeded demo corpus: **`0.2555`** (vs `0.2500` constant `p = 0.50` baseline). This honestly reflects that synthetic demo winners are driven by team strength and comfort counts rather than champion identity alone; retraining on real GRID match histories enables predictive lift over baseline.
+- Measured out-of-fold Brier score on the 204-game seeded demo corpus: **`0.2555`** (vs `0.2499` for always predicting the base rate). This honestly reflects that synthetic demo winners are driven by team strength and comfort counts rather than champion identity alone; retraining on real GRID match histories enables predictive lift over baseline.
 
 ## Blast-Radius Proof (`uv run --no-sync --directory backend python ../scripts/prove_blast_radius.py`)
 

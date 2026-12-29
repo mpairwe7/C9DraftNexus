@@ -15,9 +15,9 @@ import {
   Swords,
   X,
 } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { exportCoachBrief } from "./api/client.ts";
+import { exportCoachBrief, retryLiveApi } from "./api/client.ts";
 import { computeSnapshotRecommendations, DEMO_SNAPSHOT } from "./api/demoSnapshot.ts";
 import {
   deleteDraftSession,
@@ -42,6 +42,7 @@ import { HeaderBar } from "./components/HeaderBar.tsx";
 import { RecommendationsPanel } from "./components/RecommendationsPanel.tsx";
 import { SavedSessionsPanel } from "./components/SavedSessionsPanel.tsx";
 import { ScoutingMatrix } from "./components/ScoutingMatrix.tsx";
+import type { ValorantScoutingViewProps } from "./components/ValorantScoutingView.tsx";
 import { SeriesSimulator } from "./components/SeriesSimulator.tsx";
 import { THEME_LABELS, type MobilePane, type ThemeMode } from "./design/tokens.ts";
 import {
@@ -53,10 +54,20 @@ import {
 import { useDraftStore } from "./store/draftStore.ts";
 import { useUiStore } from "./store/uiStore.ts";
 
-const ValorantScoutingView = lazy(() =>
-  import("./components/ValorantScoutingView.tsx").then((m) => ({
-    default: m.ValorantScoutingView,
-  })),
+function ValorantUnavailable() {
+  return (
+    <p role="alert" className="ds-panel p-6 text-xs text-ink-muted">
+      The VALORANT view could not be loaded. Check your connection, then reload. Your draft is kept.
+    </p>
+  );
+}
+
+const importValorantView = () => import("./components/ValorantScoutingView.tsx");
+const ValorantScoutingView = lazy<ComponentType<ValorantScoutingViewProps>>(() =>
+  importValorantView().then(
+    (m) => ({ default: m.ValorantScoutingView }),
+    () => ({ default: ValorantUnavailable }),
+  ),
 );
 
 const MOBILE_PANES: Array<{ id: MobilePane; label: string; icon: typeof Layers }> = [
@@ -75,6 +86,14 @@ function downloadTextFile(filename: string, content: string, mime: string) {
   a.download = filename;
   a.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function dropDraftLinkFromUrl() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("demo") && !url.searchParams.has("session")) return;
+  url.searchParams.delete("demo");
+  url.searchParams.delete("session");
+  window.history.replaceState(window.history.state, "", url);
 }
 
 function LiveAnnouncer() {
@@ -202,6 +221,25 @@ export function App() {
     },
     [],
   );
+
+  /** Once the draft on screen changes, a reload must restore that draft instead of the link. */
+  useEffect(
+    () =>
+      useDraftStore.subscribe((now, before) => {
+        if (now.series !== before.series) dropDraftLinkFromUrl();
+      }),
+    [],
+  );
+
+  /** Fetched early so the tab still opens if the connection drops later. */
+  useEffect(() => {
+    importValorantView().catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const { demoBanner, announce } = useDraftStore.getState();
+    if (demoBanner) announce(demoBanner);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -430,6 +468,7 @@ export function App() {
   }, [draft.valorantOpponentId]);
 
   const handleRetryLiveApi = useCallback(() => {
+    retryLiveApi();
     void queryClient.invalidateQueries();
     useDraftStore.getState().announce("Retrying live API connection.");
   }, [queryClient]);

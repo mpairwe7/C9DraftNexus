@@ -1,18 +1,8 @@
 import { getCurrentGame, type DraftSeriesState } from "@c9/draft-engine";
 import { TrendingUp } from "lucide-react";
 import { memo, useMemo } from "react";
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { DEMO_SNAPSHOT, estimateBlueWinProbFromPicks } from "../api/demoSnapshot.ts";
-import { useThemePalette } from "../store/uiStore.ts";
+import { LazyMomentumChart } from "./LazyCharts.tsx";
 
 const CHAMP_NAMES = new Map(
   DEMO_SNAPSHOT.championCatalog.map((c) => [c.championId, c.displayName]),
@@ -27,7 +17,6 @@ export const DraftMomentumChart = memo(function DraftMomentumChart({
   series,
   opponentId,
 }: DraftMomentumChartProps) {
-  const palette = useThemePalette();
   const game = getCurrentGame(series);
 
   const points = useMemo(() => {
@@ -37,7 +26,7 @@ export const DraftMomentumChart = memo(function DraftMomentumChart({
       {
         step: "S0",
         label: "Start",
-        bluePct: Math.round(estimateBlueWinProbFromPicks([], [], opponentId) * 1000) / 10,
+        bluePct: Math.round(estimateBlueWinProbFromPicks([], [], opponentId, game.gameNumber) * 1000) / 10,
       },
     ];
     for (const action of game.actions) {
@@ -45,7 +34,7 @@ export const DraftMomentumChart = memo(function DraftMomentumChart({
         if (action.side === "BLUE") bluePicks.push(action.championId);
         else redPicks.push(action.championId);
       }
-      const prob = estimateBlueWinProbFromPicks(bluePicks, redPicks, opponentId);
+      const prob = estimateBlueWinProbFromPicks(bluePicks, redPicks, opponentId, game.gameNumber);
       rows.push({
         step: `S${action.stepIndex + 1}`,
         label: `${action.side} ${action.action}: ${CHAMP_NAMES.get(action.championId) ?? action.championId}`,
@@ -53,7 +42,7 @@ export const DraftMomentumChart = memo(function DraftMomentumChart({
       });
     }
     return rows;
-  }, [game.actions, opponentId]);
+  }, [game.actions, game.gameNumber, opponentId]);
 
   const currentPct = points[points.length - 1]?.bluePct ?? 50;
   const startPct = points[0]?.bluePct ?? 50;
@@ -80,7 +69,7 @@ export const DraftMomentumChart = memo(function DraftMomentumChart({
             </strong>
           </span>
           <span className="rounded border border-line bg-elevated px-1.5 py-0.5">
-            Heuristic curve
+            Win model estimate
           </span>
         </div>
       </div>
@@ -90,39 +79,7 @@ export const DraftMomentumChart = memo(function DraftMomentumChart({
         aria-label={`${game.blueTeamId} Blue win probability curve from ${startPct.toFixed(1)}% at draft start to ${currentPct.toFixed(1)}% (${swingLabel} swing across ${game.actions.length} steps)`}
         className="h-32 w-full px-3 py-2"
       >
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={points} margin={{ top: 6, right: 8, left: -24, bottom: 0 }}>
-            <CartesianGrid stroke={palette.chartGrid} strokeDasharray="3 3" vertical={false} />
-            <XAxis dataKey="step" tick={{ fill: palette.chartAxis, fontSize: 10 }} />
-            <YAxis domain={[5, 95]} tick={{ fill: palette.chartAxis, fontSize: 10 }} unit="%" />
-            <ReferenceLine y={50} stroke={palette.chartRef} strokeDasharray="4 4" />
-            <Tooltip
-              contentStyle={{
-                backgroundColor: palette.panel,
-                border: `1px solid ${palette.lineStrong}`,
-                borderRadius: "6px",
-                fontSize: "12px",
-                color: palette.ink,
-              }}
-              formatter={(value: unknown) => [
-                value !== undefined && value !== null ? `${String(value)}%` : "—",
-                `${game.blueTeamId} Blue WR`,
-              ]}
-              labelFormatter={(_label: unknown, payload: readonly { payload?: { label?: string } }[]) =>
-                payload?.[0]?.payload?.label ?? ""
-              }
-            />
-            <Area
-              type="monotone"
-              dataKey="bluePct"
-              stroke={palette.c9}
-              strokeWidth={2}
-              fill={palette.c9}
-              fillOpacity={0.14}
-              isAnimationActive={false}
-            />
-          </AreaChart>
-        </ResponsiveContainer>
+        <LazyMomentumChart points={points} blueTeamId={game.blueTeamId} />
       </div>
     </section>
   );

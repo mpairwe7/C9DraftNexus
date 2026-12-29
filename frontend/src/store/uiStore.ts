@@ -6,9 +6,12 @@ import {
   type ThemeMode,
   type ThemePalette,
 } from "../design/tokens.ts";
-
-const THEME_STORAGE_KEY = "c9-dn-theme";
-const DENSITY_STORAGE_KEY = "c9-dn-density";
+import {
+  DENSITY_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+  readStorage,
+  writeStorage,
+} from "./browserStorage.ts";
 
 function isThemeMode(value: string | null): value is ThemeMode {
   return value === "dark" || value === "light" || value === "high-contrast";
@@ -16,23 +19,6 @@ function isThemeMode(value: string | null): value is ThemeMode {
 
 function isDensityMode(value: string | null): value is DensityMode {
   return value === "comfortable" || value === "compact";
-}
-
-function readStorage(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key);
-  } catch (err) {
-    console.warn(`Unable to read ${key} from localStorage:`, err);
-    return null;
-  }
-}
-
-function writeStorage(key: string, value: string): void {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch (err) {
-    console.warn(`Unable to persist ${key} to localStorage:`, err);
-  }
 }
 
 function detectInitialTheme(): ThemeMode {

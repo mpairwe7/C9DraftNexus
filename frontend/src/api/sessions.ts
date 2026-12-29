@@ -29,9 +29,11 @@ let memoryWorkspaceId: string | null = null;
 
 class SessionHttpError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code: string | null;
+  constructor(status: number, message: string, code: string | null) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -48,11 +50,13 @@ class NetworkSessionError extends Error {
 }
 
 function generateId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  const suffix = Math.random().toString(36).slice(2, 12);
-  return `ws-${Date.now()}-${suffix}`;
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  // randomUUID needs a secure context, so it is missing when the app is opened over a LAN address.
+  const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte, i) => {
+    const versioned = i === 6 ? (byte & 0x0f) | 0x40 : i === 8 ? (byte & 0x3f) | 0x80 : byte;
+    return versioned.toString(16).padStart(2, "0");
+  }).join("");
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
 
 export function getWorkspaceId(): string {
@@ -85,7 +89,7 @@ function shouldFallbackToLocal(err: unknown): boolean {
 }
 
 function fallbackReasonFor(err: unknown): SessionFallbackReason {
-  if (err instanceof SessionHttpError && err.status === 503) {
+  if (err instanceof SessionHttpError && err.code === "database_unconfigured") {
     return "unconfigured";
   }
   return "unreachable";
@@ -231,29 +235,34 @@ function toSummary(detail: DraftSessionDetail): DraftSessionSummary {
   };
 }
 
-async function extractErrorMessage(response: Response): Promise<string> {
+async function toHttpError(response: Response): Promise<SessionHttpError> {
+  const fail = (message: string, code: string | null = null) =>
+    new SessionHttpError(response.status, message, code);
   try {
     const data: unknown = await response.json();
     if (isPlainObject(data)) {
       const detail = data.detail;
-      if (typeof detail === "string") return detail;
+      if (typeof detail === "string") return fail(detail);
       if (isPlainObject(detail) && typeof detail.message === "string") {
-        return detail.message;
+        return fail(detail.message, typeof detail.code === "string" ? detail.code : null);
       }
       if (Array.isArray(detail)) {
         const messages = detail
           .map((item) => (isPlainObject(item) && typeof item.msg === "string" ? item.msg : null))
           .filter((msg): msg is string => msg !== null);
-        if (messages.length > 0) return messages.join("; ");
+        if (messages.length > 0) return fail(messages.join("; "));
       }
     }
   } catch (err) {
     console.warn("Failed to parse session API error body:", err);
   }
-  return `HTTP ${response.status}`;
+  return fail(`HTTP ${response.status}`);
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+async function requestJson<T>(
+  path: string,
+  init?: Omit<RequestInit, "headers"> & { idempotencyKey?: string },
+): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const headers: Record<string, string> = {
@@ -261,6 +270,9 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   };
   if (init?.body !== undefined) {
     headers["Content-Type"] = "application/json";
+  }
+  if (init?.idempotencyKey !== undefined) {
+    headers["Idempotency-Key"] = init.idempotencyKey;
   }
   try {
     let response: Response;
@@ -276,20 +288,38 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       );
     }
     if (!response.ok) {
-      throw new SessionHttpError(response.status, await extractErrorMessage(response));
+      throw await toHttpError(response);
     }
     const contentType = response.headers.get("content-type") ?? "";
     if (!contentType.includes("application/json")) {
       throw new NonJsonResponseError();
     }
-    return (await response.json()) as T;
+    try {
+      return (await response.json()) as T;
+    } catch (err) {
+      throw new NetworkSessionError(err instanceof Error ? err.message : "Sessions API reply was cut off.");
+    }
   } finally {
     window.clearTimeout(timer);
   }
 }
 
+/** A save can commit after the client gave up and kept its own copy under the same id. */
+function dropLocalCopiesOf(remote: readonly DraftSessionSummary[]): DraftSessionDetail[] {
+  const local = readLocalSessions();
+  const remoteIds = new Set(remote.map((s) => s.id));
+  const unsynced = local.filter((s) => !remoteIds.has(s.id));
+  if (unsynced.length < local.length) {
+    try {
+      writeLocalSessions(unsynced);
+    } catch (err) {
+      console.warn("Unable to update saved drafts in browser storage:", err);
+    }
+  }
+  return unsynced;
+}
+
 export async function listDraftSessions(): Promise<DraftSessionListResult> {
-  const localSummaries = readLocalSessions().map(toSummary);
   try {
     const data = await requestJson<{ sessions: DraftSessionSummary[]; storage: "neon_postgres" }>(
       "/api/sessions",
@@ -298,13 +328,13 @@ export async function listDraftSessions(): Promise<DraftSessionListResult> {
       ...session,
       source: "neon_postgres" as const,
     }));
-    const merged = [...localSummaries, ...remoteSummaries];
+    const merged = [...dropLocalCopiesOf(remoteSummaries).map(toSummary), ...remoteSummaries];
     merged.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     return { sessions: merged, storage: data.storage };
   } catch (err) {
     if (!shouldFallbackToLocal(err)) throw err;
     return {
-      sessions: localSummaries,
+      sessions: readLocalSessions().map(toSummary),
       storage: "local_browser",
       fallbackReason: fallbackReasonFor(err),
     };
@@ -335,6 +365,9 @@ export async function getDraftSession(
   }
 }
 
+/** Keys of saves the server has not confirmed, by workspace and body. Saving the same draft again reuses its key. */
+const unconfirmedSaves = new Map<string, string>();
+
 export async function saveDraftSession(
   input: SaveDraftSessionInput,
 ): Promise<{
@@ -342,13 +375,20 @@ export async function saveDraftSession(
   storage: SessionStorageMode;
   fallbackReason?: SessionFallbackReason;
 }> {
+  const body = JSON.stringify(input);
+  const request = `${getWorkspaceId()} ${body}`;
+  const id = unconfirmedSaves.get(request) ?? generateId();
+  unconfirmedSaves.set(request, id);
   try {
     const session = await requestJson<DraftSessionDetail>("/api/sessions", {
       method: "POST",
-      body: JSON.stringify(input),
+      idempotencyKey: id,
+      body,
     });
+    unconfirmedSaves.delete(request);
     return { session, storage: "neon_postgres" };
   } catch (err) {
+    if (err instanceof SessionHttpError && err.status < 500) unconfirmedSaves.delete(request);
     if (!shouldFallbackToLocal(err)) throw err;
     const title = input.title.trim();
     const patchWindow = input.patchWindow.trim();
@@ -380,8 +420,7 @@ export async function saveDraftSession(
     }
     const game = getCurrentGame(input.state);
     const now = new Date().toISOString();
-    const id = generateId();
-    const existing = readLocalSessions();
+    const existing = readLocalSessions().filter((item) => item.id !== id);
     if (existing.length >= MAX_LOCAL_SESSIONS) {
       throw new Error(
         `Local browser draft limit reached (${MAX_LOCAL_SESSIONS} max). Delete an older local draft before saving.`,

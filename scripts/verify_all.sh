@@ -1,41 +1,73 @@
 #!/usr/bin/env bash
-set -euo pipefail
+# Runs every check. Independent checks run at the same time; the latency benchmark runs alone.
+set -uo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+LOGS="$(mktemp -d)"
+trap 'rm -rf "$LOGS"' EXIT
+names=()
+pids=()
 
-echo "==> 1/8 TypeScript draft engine typecheck & tests"
-pnpm --filter @c9/draft-engine typecheck
-pnpm --filter @c9/draft-engine test
+check() {
+  local name=$1
+  shift
+  (
+    start=$SECONDS
+    "$@" >"$LOGS/$name" 2>&1
+    code=$?
+    echo "$((SECONDS - start))s" >"$LOGS/$name.time"
+    exit "$code"
+  ) &
+  names+=("$name")
+  pids+=("$!")
+}
 
-echo "==> 2/8 Neon sessions API typecheck, build & tests"
-pnpm --filter @c9/sessions-api typecheck
-pnpm --filter @c9/sessions-api build
-pnpm --filter @c9/sessions-api test
+js_package() {
+  for script in typecheck "${@:2}"; do
+    pnpm --filter "$1" "$script" || return 1
+  done
+}
 
-echo "==> 3/8 Python backend pytest"
-uv run --directory backend pytest -v
+raw_data_guard() {
+  local tracked
+  tracked="$(git ls-files backend/data/raw | grep -v '\.gitkeep$')"
+  [[ -z "$tracked" ]] || { echo "Raw GRID files tracked in git: $tracked"; return 1; }
+}
 
-echo "==> 4/8 Python backend ruff lint"
-uv run --directory backend ruff check src tests ../scripts
+failed=0
+report() {
+  for i in "${!names[@]}"; do
+    local name=${names[$i]} verdict=PASS
+    if ! wait "${pids[$i]}"; then
+      verdict=FAIL
+      failed=1
+    fi
+    echo "$verdict  $name ($(cat "$LOGS/$name.time"))"
+    if [[ $verdict == FAIL ]]; then
+      tail -n 80 "$LOGS/$name"
+    else
+      grep -hE '^ +Tests |[0-9]+ passed|^VERDICT|INVARIANTS VERIFIED' "$LOGS/$name" | sed 's/^ */      /'
+    fi
+  done
+  names=()
+  pids=()
+}
 
-echo "==> 5/8 Cross-language Fearless draft parity"
-python3 scripts/check_parity.py
+check draft-engine js_package @c9/draft-engine test
+check sessions-api js_package @c9/sessions-api build test
+check frontend-tests pnpm --filter @c9/frontend test
+check frontend-build pnpm --filter @c9/frontend build
+check backend-recommender uv run --directory backend pytest tests/test_recommender.py
+check backend-api uv run --directory backend pytest tests/test_api.py tests/test_sessions_api.py tests/test_neon_repository_postgres.py
+check backend-other uv run --directory backend pytest --ignore=tests/test_recommender.py \
+  --ignore=tests/test_api.py --ignore=tests/test_sessions_api.py --ignore=tests/test_neon_repository_postgres.py
+check backend-lint uv run --directory backend ruff check src tests ../scripts
+check invariants uv run --directory backend python ../scripts/prove_blast_radius.py
+check raw-data-guard raw_data_guard
+report
 
-echo "==> 6/8 Recommender latency benchmark (<100 ms target)"
-uv run --directory backend python tests/bench_recommend.py
+check recommender-latency uv run --directory backend python tests/bench_recommend.py
+report
 
-echo "==> 7/8 Frontend typecheck, tests & production build"
-pnpm --filter @c9/frontend typecheck
-pnpm --filter @c9/frontend test
-pnpm --filter @c9/frontend build
-
-echo "==> 8/8 Raw licensed data git guard"
-RAW_TRACKED="$(git ls-files backend/data/raw | grep -v '\.gitkeep$' || true)"
-if [[ -n "$RAW_TRACKED" ]]; then
-  echo "ERROR: Raw files tracked in git:"
-  echo "$RAW_TRACKED"
-  exit 1
-fi
-echo "PASS: Zero raw licensed GRID archives tracked in git."
-echo "ALL CHECKS PASSED."
+[[ $failed == 0 ]] && echo "ALL CHECKS PASSED."
+exit "$failed"

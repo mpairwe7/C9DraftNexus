@@ -25,6 +25,8 @@ export interface ApiEnvelope<T> {
 const API_BASE = resolveApiBase(import.meta.env.VITE_API_BASE_URL);
 const REQUEST_TIMEOUT_MS = 1800;
 
+const OUTAGE_COOLDOWN_MS = 30_000;
+
 class HttpClientError extends Error {
   status: number;
   constructor(status: number) {
@@ -33,67 +35,121 @@ class HttpClientError extends Error {
   }
 }
 
-function shouldFallbackToSnapshot(err: unknown): boolean {
-  if (err instanceof HttpClientError) {
-    return err.status === 404 || err.status === 405 || err.status >= 500;
-  }
-  return true;
+class NotJsonError extends Error {}
+class MalformedResponseError extends Error {}
+
+let liveApiRetryAt = 0;
+
+export function retryLiveApi(): void {
+  liveApiRetryAt = 0;
 }
 
-async function fetchJsonWithTimeout<T>(url: string, init?: RequestInit): Promise<{ data: T; latencyMs: number }> {
+/**
+ * How long to skip the live API after a failure, so an unreachable backend does not delay every
+ * draft step. A missing route means the API is not deployed, which only a retry or reload changes.
+ */
+function cooldownAfter(err: unknown): number {
+  if (err instanceof NotJsonError) return Infinity;
+  if (err instanceof MalformedResponseError) return 0;
+  if (err instanceof HttpClientError) {
+    if (err.status === 404 || err.status === 405) return Infinity;
+    return err.status === 500 ? 0 : OUTAGE_COOLDOWN_MS;
+  }
+  return OUTAGE_COOLDOWN_MS;
+}
+
+function isRejectedRequest(err: unknown): boolean {
+  return err instanceof HttpClientError && err.status < 500 && err.status !== 404 && err.status !== 405;
+}
+
+interface LiveRequest<T> {
+  url: string;
+  body?: unknown;
+  /** Object or array fields the UI dereferences; a response without them is not usable. */
+  requiredFields: ReadonlyArray<keyof T & string>;
+  signal?: AbortSignal;
+}
+
+async function fetchLive<T>(req: LiveRequest<T>): Promise<ApiEnvelope<T>> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const abort = () => controller.abort();
+  req.signal?.addEventListener("abort", abort);
+  const timer = window.setTimeout(abort, REQUEST_TIMEOUT_MS);
   const t0 = performance.now();
   try {
-    const response = await fetch(`${API_BASE}${url}`, {
-      ...init,
+    const response = await fetch(`${API_BASE}${req.url}`, {
       signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        ...init?.headers,
-      },
+      headers: { "Content-Type": "application/json" },
+      ...(req.body === undefined ? {} : { method: "POST", body: JSON.stringify(req.body) }),
     });
     if (!response.ok) {
       throw new HttpClientError(response.status);
     }
     const contentType = response.headers.get("content-type") ?? "";
     if (!contentType.includes("application/json")) {
-      throw new Error(`Expected JSON response, got '${contentType || "unknown"}'`);
+      throw new NotJsonError(`Expected JSON response, got '${contentType || "unknown"}'`);
     }
-    const data = (await response.json()) as T;
+    const data: unknown = await response.json().catch((err: unknown) => {
+      if (err instanceof SyntaxError) throw new MalformedResponseError(`Response from ${req.url} is not valid JSON`);
+      throw err;
+    });
+    const fields = data !== null && typeof data === "object" ? (data as Record<string, unknown>) : {};
+    const missing = req.requiredFields.find((f) => fields[f] === null || typeof fields[f] !== "object");
+    if (missing !== undefined) {
+      throw new MalformedResponseError(`Response from ${req.url} has no usable '${missing}'`);
+    }
     const headerMs = Number.parseFloat(response.headers.get("X-Process-Time-Ms") ?? "");
     const latencyMs = Number.isFinite(headerMs) ? headerMs : Math.round((performance.now() - t0) * 100) / 100;
-    return { data, latencyMs };
+    return { data: data as T, source: "live", latencyMs };
   } finally {
     window.clearTimeout(timer);
+    req.signal?.removeEventListener("abort", abort);
   }
 }
 
-export async function fetchRecommendations(
+async function liveOrSnapshot<T>(
+  req: LiveRequest<T>,
+  snapshot: () => T & { computeMs?: number },
+): Promise<ApiEnvelope<T>> {
+  if (Date.now() >= liveApiRetryAt) {
+    try {
+      return await fetchLive(req);
+    } catch (err) {
+      if (req.signal?.aborted || isRejectedRequest(err)) throw err;
+      const cooldownMs = cooldownAfter(err);
+      if (cooldownMs > 0) liveApiRetryAt = Date.now() + cooldownMs;
+      console.warn(`Live API unavailable for ${req.url}; using the snapshot:`, err);
+    }
+  }
+  const data = snapshot();
+  return { data, source: "snapshot", latencyMs: data.computeMs ?? 1 };
+}
+
+export function fetchRecommendations(
   state: DraftSeriesState,
   targetTeamId: string,
   patchWindow: string,
   topK = 6,
+  signal?: AbortSignal,
 ): Promise<ApiEnvelope<RecommendResponse>> {
-  try {
-    const res = await fetchJsonWithTimeout<RecommendResponse>("/api/draft/recommend", {
-      method: "POST",
-      body: JSON.stringify({ state, targetTeamId, patchWindow, topK }),
-    });
-    return { data: res.data, source: "live", latencyMs: res.latencyMs };
-  } catch (err) {
-    if (!shouldFallbackToSnapshot(err)) throw err;
-    const data = computeSnapshotRecommendations(state, targetTeamId, patchWindow, topK);
-    return { data, source: "snapshot", latencyMs: data.computeMs };
-  }
+  return liveOrSnapshot<RecommendResponse>(
+    {
+      url: "/api/draft/recommend",
+      body: { state, targetTeamId, patchWindow, topK },
+      requiredFields: ["recommendations", "winProb"],
+      signal,
+    },
+    () => computeSnapshotRecommendations(state, targetTeamId, patchWindow, topK),
+  );
 }
 
-export async function fetchLolScouting(
+export function fetchLolScouting(
   teamId: string,
   opponentId: string,
   side: "BLUE" | "RED" | "ALL",
   gameNumber: number | null,
   patchWindow: string,
+  signal?: AbortSignal,
 ): Promise<ApiEnvelope<LolScoutingResponse>> {
   const params = new URLSearchParams({
     team_id: teamId,
@@ -104,56 +160,56 @@ export async function fetchLolScouting(
   if (gameNumber !== null) {
     params.set("game_number", String(gameNumber));
   }
-  try {
-    const res = await fetchJsonWithTimeout<LolScoutingResponse>(`/api/scouting/lol?${params.toString()}`);
-    return { data: res.data, source: "live", latencyMs: res.latencyMs };
-  } catch (err) {
-    if (!shouldFallbackToSnapshot(err)) throw err;
-    const data = getSnapshotLolScouting(teamId, opponentId, side, gameNumber, patchWindow);
-    return { data, source: "snapshot", latencyMs: 1 };
-  }
+  return liveOrSnapshot<LolScoutingResponse>(
+    {
+      url: `/api/scouting/lol?${params.toString()}`,
+      requiredFields: ["champions", "playerComfort", "recentSeries"],
+      signal,
+    },
+    () => getSnapshotLolScouting(teamId, opponentId, side, gameNumber, patchWindow),
+  );
 }
 
-export async function fetchValorantScouting(
+export function fetchValorantScouting(
   teamId: string,
   opponentId: string,
   mapName: string,
+  signal?: AbortSignal,
 ): Promise<ApiEnvelope<ValorantScoutingResponse>> {
   const params = new URLSearchParams({
     team_id: teamId,
     opponent_id: opponentId,
     map_name: mapName,
   });
-  try {
-    const res = await fetchJsonWithTimeout<ValorantScoutingResponse>(`/api/scouting/valorant?${params.toString()}`);
-    return { data: res.data, source: "live", latencyMs: res.latencyMs };
-  } catch (err) {
-    if (!shouldFallbackToSnapshot(err)) throw err;
-    const data = getSnapshotValorantScouting(teamId, opponentId, mapName);
-    return { data, source: "snapshot", latencyMs: 1 };
-  }
+  return liveOrSnapshot<ValorantScoutingResponse>(
+    {
+      url: `/api/scouting/valorant?${params.toString()}`,
+      requiredFields: ["mapStats", "operatorTendencies", "utilityEfficiency", "agentComps"],
+      signal,
+    },
+    () => getSnapshotValorantScouting(teamId, opponentId, mapName),
+  );
 }
 
-export async function fetchSimulation(
+export function fetchSimulation(
   state: DraftSeriesState,
   patchWindow: string,
   iterations = 400,
   seed = 42,
+  signal?: AbortSignal,
 ): Promise<ApiEnvelope<SimulateResponse>> {
-  try {
-    const res = await fetchJsonWithTimeout<SimulateResponse>("/api/draft/simulate", {
-      method: "POST",
-      body: JSON.stringify({ state, patchWindow, iterations, seed }),
-    });
-    return { data: res.data, source: "live", latencyMs: res.latencyMs };
-  } catch (err) {
-    if (!shouldFallbackToSnapshot(err)) throw err;
-    const data = computeSnapshotSimulation(state, iterations, seed);
-    return { data, source: "snapshot", latencyMs: data.computeMs };
-  }
+  return liveOrSnapshot<SimulateResponse>(
+    {
+      url: "/api/draft/simulate",
+      body: { state, patchWindow, iterations, seed },
+      requiredFields: ["scoreDistribution", "roleStress"],
+      signal,
+    },
+    () => computeSnapshotSimulation(state, iterations, seed),
+  );
 }
 
-export async function exportCoachBrief(
+export function exportCoachBrief(
   state: DraftSeriesState,
   targetTeamId: string,
   patchWindow: string,
@@ -161,15 +217,12 @@ export async function exportCoachBrief(
   valorantMap: string,
   valorantOpponentId: string,
 ): Promise<ApiEnvelope<ExportBriefResponse>> {
-  try {
-    const res = await fetchJsonWithTimeout<ExportBriefResponse>("/api/export/brief", {
-      method: "POST",
-      body: JSON.stringify({ state, targetTeamId, patchWindow, title, valorantMap, valorantOpponentId }),
-    });
-    return { data: res.data, source: "live", latencyMs: res.latencyMs };
-  } catch (err) {
-    if (!shouldFallbackToSnapshot(err)) throw err;
-    const data = buildSnapshotBrief(state, targetTeamId, patchWindow, title, valorantMap, valorantOpponentId);
-    return { data, source: "snapshot", latencyMs: 1 };
-  }
+  return liveOrSnapshot<ExportBriefResponse>(
+    {
+      url: "/api/export/brief",
+      body: { state, targetTeamId, patchWindow, title, valorantMap, valorantOpponentId },
+      requiredFields: ["payload"],
+    },
+    () => buildSnapshotBrief(state, targetTeamId, patchWindow, title, valorantMap, valorantOpponentId),
+  );
 }

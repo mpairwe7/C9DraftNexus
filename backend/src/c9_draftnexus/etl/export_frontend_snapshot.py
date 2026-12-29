@@ -40,6 +40,9 @@ def export_snapshot(aggregates_dir: Path, output_path: Path) -> None:
     store = AnalyticsStore(aggregates_dir)
     try:
         recommender = DraftRecommender(store)
+        win_model = recommender.win_model_params
+        if win_model is None:
+            raise RuntimeError("Cannot export snapshot: win model needs at least 12 two-class games.")
         demo_state = build_instant_demo_state(store.get_champion_pool())
         engine_state = state_from_dict(demo_state.model_dump())
 
@@ -93,7 +96,12 @@ def export_snapshot(aggregates_dir: Path, output_path: Path) -> None:
             "championPriorsByOpponentSide": priors_by_opponent_side,
             "opponentComfortGames": opp_comfort_counts,
             "opponentComfortWinRates": opp_comfort_wr,
-            "modelCvBrierScore": recommender.cv_brier_score,
+            "winModel": {
+                # The last digits of the fit depend on the CPU, so round to keep the export reproducible.
+                **{name: round(value, 8) for name, value in win_model.items()},
+                "cvBrierScore": recommender.cv_brier_score,
+                "baselineBrierScore": recommender.baseline_brier_score,
+            },
             "dataSource": "snapshot",
             "gridMode": "demo_aggregates",
         }

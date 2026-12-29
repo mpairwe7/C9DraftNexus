@@ -1,10 +1,10 @@
 import { applyDraftAction, createSeries, type DraftSeriesState } from "@c9/draft-engine";
-import { describe, expect, it } from "vitest";
+import { PGlite } from "@electric-sql/pglite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   PUBLIC_DEMO_WORKSPACE,
   createSessionsApp,
   type SqlBatchRunner,
-  type SqlQuery,
   type SqlRow,
 } from "../src/app.ts";
 
@@ -27,136 +27,60 @@ function makeSampleState(): DraftSeriesState {
   return next.value;
 }
 
-function makeFakeRunner(seed?: DraftSeriesState): {
-  runBatch: SqlBatchRunner;
-  store: Map<string, SqlRow>;
-  getDdlCount: () => number;
-  getTimeoutCount: () => number;
-  getLockCount: () => number;
-} {
-  const store = new Map<string, SqlRow>();
-  if (seed) {
-    const now = new Date().toISOString();
-    store.set(DEMO_ID, {
-      id: DEMO_ID,
-      workspace_id: PUBLIC_DEMO_WORKSPACE,
-      title: "Cloud9 vs TL · Game 1 Demo",
-      opponent_id: seed.teamBId,
-      patch_window: "14.22-14.24",
-      coach_notes: "Showcase",
-      game_number: 1,
-      team_a_wins: 0,
-      team_b_wins: 0,
-      fearless_lockout_count: 0,
-      series_completed: false,
-      state_json: JSON.stringify(seed),
-      created_at: now,
-      updated_at: now,
+let db: PGlite;
+
+beforeAll(async () => {
+  db = await PGlite.create();
+}, 60_000);
+afterAll(() => db.close());
+
+async function makePostgresRunner(seed: DraftSeriesState) {
+  await db.exec("DROP TABLE IF EXISTS draft_sessions");
+  const executed: string[] = [];
+  const runBatch: SqlBatchRunner = (queries) =>
+    db.transaction(async (tx) => {
+      const results: SqlRow[][] = [];
+      for (const q of queries) {
+        executed.push(q.text);
+        results.push((await tx.query<SqlRow>(q.text, q.values)).rows);
+      }
+      return results;
     });
-  }
+  const count = (prefix: string) => executed.filter((text) => text.trim().startsWith(prefix)).length;
 
-  let schemaChecked = false;
-  let ddlCount = 0;
-  let timeoutCount = 0;
-  let lockCount = 0;
+  await createSessionsApp(() => runBatch).request("/api/sessions");
+  await db.query(
+    `INSERT INTO draft_sessions (id, workspace_id, title, opponent_id, patch_window, game_number,
+       team_a_wins, team_b_wins, fearless_lockout_count, series_completed, state_json)
+     VALUES ($1, $2, 'Showcase', $3, '14.22-14.24', 1, 0, 0, 0, false, $4)`,
+    [DEMO_ID, PUBLIC_DEMO_WORKSPACE, seed.teamBId, JSON.stringify(seed)],
+  );
+  executed.length = 0;
+  return { runBatch, count };
+}
 
-  function runOne(q: SqlQuery): SqlRow[] {
-    const text = q.text.replace(/\s+/g, " ").trim().toUpperCase();
-    const values = q.values;
-    if (text === "SET LOCAL STATEMENT_TIMEOUT = 5000") {
-      timeoutCount += 1;
-      return [];
-    }
-    if (text.startsWith("SELECT PG_ADVISORY_XACT_LOCK")) {
-      lockCount += 1;
-      return [];
-    }
-    if (text.startsWith("SELECT TO_REGCLASS")) {
-      if (!schemaChecked) {
-        schemaChecked = true;
-        return [{ tbl: null }];
-      }
-      return [{ tbl: "draft_sessions" }];
-    }
-    if (text.startsWith("CREATE TABLE") || text.startsWith("CREATE INDEX")) {
-      ddlCount += 1;
-      return [];
-    }
-    if (text.startsWith("INSERT INTO DRAFT_SESSIONS")) {
-      const ws = String(values[1]);
-      const cap = Number(values[12]);
-      const existingCount = [...store.values()].filter((r) => String(r.workspace_id) === ws).length;
-      if (existingCount >= cap) {
-        return [];
-      }
-      const now = new Date().toISOString();
-      const row: SqlRow = {
-        id: values[0],
-        workspace_id: ws,
-        title: values[2],
-        opponent_id: values[3],
-        patch_window: values[4],
-        coach_notes: values[5],
-        game_number: values[6],
-        team_a_wins: values[7],
-        team_b_wins: values[8],
-        fearless_lockout_count: values[9],
-        series_completed: values[10],
-        state_json: values[11],
-        created_at: now,
-        updated_at: now,
-      };
-      store.set(String(row.id), row);
-      return [row];
-    }
-    if (text.startsWith("SELECT WORKSPACE_ID FROM DRAFT_SESSIONS WHERE ID =")) {
-      const hit = store.get(String(values[0]));
-      return hit ? [{ workspace_id: hit.workspace_id }] : [];
-    }
-    if (text.startsWith("SELECT") && text.includes("WHERE ID =") && text.includes("WORKSPACE_ID IN")) {
-      const hit = store.get(String(values[0]));
-      if (!hit) return [];
-      const owner = String(hit.workspace_id);
-      if (owner === String(values[1]) || owner === String(values[2])) {
-        return [hit];
-      }
-      return [];
-    }
-    if (text.startsWith("SELECT") && text.includes("WORKSPACE_ID IN")) {
-      const ws = String(values[0]);
-      const demo = String(values[1]);
-      const limit = Number(values[2] ?? 25);
-      return [...store.values()]
-        .filter((r) => String(r.workspace_id) === ws || String(r.workspace_id) === demo)
-        .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
-        .slice(0, limit);
-    }
-    if (text.startsWith("DELETE FROM DRAFT_SESSIONS")) {
-      const id = String(values[0]);
-      const ws = String(values[1]);
-      const hit = store.get(id);
-      if (!hit || String(hit.workspace_id) !== ws) return [];
-      store.delete(id);
-      return [{ id }];
-    }
-    throw new Error(`Unexpected SQL statement in fake runner: ${text}`);
-  }
+async function fillWorkspace(workspaceId: string, rows: number): Promise<void> {
+  await db.query(
+    `INSERT INTO draft_sessions (id, workspace_id, title, opponent_id, patch_window, game_number,
+       team_a_wins, team_b_wins, fearless_lockout_count, series_completed, state_json)
+     SELECT gen_random_uuid(), $1, 'Filler', 'TL', '14.24', 1, 0, 0, 0, false, '{}'
+     FROM generate_series(1, $2)`,
+    [workspaceId, rows],
+  );
+}
 
-  const runBatch: SqlBatchRunner = async (queries) => queries.map(runOne);
-
+function saveRequest(body: unknown, headers: Record<string, string> = {}): RequestInit {
   return {
-    runBatch,
-    store,
-    getDdlCount: () => ddlCount,
-    getTimeoutCount: () => timeoutCount,
-    getLockCount: () => lockCount,
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Workspace-Id": WS_A, ...headers },
+    body: JSON.stringify(body),
   };
 }
 
 describe("@c9/sessions-api", () => {
   it("handles health, transactional timeouts/locks, workspace-scoped CRUD, strict validation, integrity checks, and quotas", async () => {
     const state = makeSampleState();
-    const { runBatch, store, getDdlCount, getTimeoutCount, getLockCount } = makeFakeRunner(state);
+    const { runBatch, count } = await makePostgresRunner(state);
     const app = createSessionsApp(() => runBatch);
 
     const health = await app.request("/api/sessions/health");
@@ -215,9 +139,9 @@ describe("@c9/sessions-api", () => {
     expect(created.opponentId).toBe("TL");
     expect(created.gameNumber).toBe(1);
     expect(created.readOnly).toBe(false);
-    expect(getDdlCount()).toBe(2);
-    expect(getLockCount()).toBeGreaterThanOrEqual(2);
-    expect(getTimeoutCount()).toBeGreaterThanOrEqual(3);
+    expect(count("CREATE")).toBe(0);
+    expect(count("SELECT pg_advisory_xact_lock(hashtext")).toBe(1);
+    expect(count("SET LOCAL statement_timeout")).toBeGreaterThanOrEqual(2);
 
     const listA = (await (
       await app.request("/api/sessions", { headers: { "X-Workspace-Id": WS_A } })
@@ -306,23 +230,13 @@ describe("@c9/sessions-api", () => {
     });
     expect(oversized.status).toBe(413);
 
-    const corruptRow = store.get(DEMO_ID);
-    if (corruptRow) {
-      store.set(DEMO_ID, { ...corruptRow, opponent_id: "GEN" });
-    }
+    await db.query("UPDATE draft_sessions SET opponent_id = 'GEN' WHERE id = $1", [DEMO_ID]);
     expect((await app.request(`/api/sessions/${DEMO_ID}`)).status).toBe(500);
-    if (corruptRow) {
-      store.set(DEMO_ID, corruptRow);
-    }
+    await db.query("UPDATE draft_sessions SET opponent_id = 'TL' WHERE id = $1", [DEMO_ID]);
 
-    for (let i = 0; i < 49; i += 1) {
-      const res = await app.request("/api/sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Workspace-Id": WS_A },
-        body: JSON.stringify({ title: `Batch ${i}`, patchWindow: "14.24", state }),
-      });
-      expect(res.status).toBe(201);
-    }
+    await fillWorkspace(WS_A, 48);
+    const lastSlot = saveRequest({ title: "Slot 50", patchWindow: "14.24", state });
+    expect((await app.request("/api/sessions", lastSlot)).status).toBe(201);
     const overQuota = await app.request("/api/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Workspace-Id": WS_A },
@@ -353,6 +267,64 @@ describe("@c9/sessions-api", () => {
     expect(delAgain.status).toBe(404);
   });
 
+  it("saves once when a client retries with the same Idempotency-Key", async () => {
+    const state = makeSampleState();
+    const { runBatch } = await makePostgresRunner(state);
+    const app = createSessionsApp(() => runBatch);
+    const key = "7b0c5a52-1f7e-4c55-9d0e-5a4a4c1f0b11";
+    const draft = { title: "Retry me", coachNotes: "n", patchWindow: "14.24", state };
+    const save = (body: unknown, headers: Record<string, string> = {}) =>
+      app.request("/api/sessions", saveRequest(body, { "Idempotency-Key": key, ...headers }));
+    const rows = async () =>
+      (await db.query("SELECT id FROM draft_sessions WHERE workspace_id <> 'public-demo'")).rows;
+
+    const [first, second] = [await save(draft), await save(draft)];
+    expect([first.status, second.status]).toEqual([201, 201]);
+    const saved = (await first.json()) as { id: string };
+    expect(saved.id).toBe(key);
+    expect(await second.json()).toEqual(saved);
+    expect(await rows()).toEqual([{ id: key }]);
+
+    expect((await save({ ...draft, title: "Something else" })).status).toBe(422);
+    const stranger = await save(draft, { "X-Workspace-Id": WS_B });
+    expect(stranger.status).toBe(422);
+    expect(await stranger.text()).not.toContain("Retry me");
+    expect((await save(draft, { "Idempotency-Key": "not-a-uuid" })).status).toBe(400);
+    expect(await rows()).toHaveLength(1);
+
+    await fillWorkspace(WS_A, 49);
+    expect((await save(draft)).status).toBe(201);
+  });
+
+  it("reports an unreachable database as 503 so clients can fall back, and a query bug as 500", async () => {
+    const failWith = (fields: { name: string; code?: string }) =>
+      createSessionsApp(() => () => Promise.reject(Object.assign(new Error("boom"), fields)));
+    const statusFor = async (fields: { name: string; code?: string }) => {
+      const app = failWith(fields);
+      const save = saveRequest({ title: "X", state: makeSampleState() });
+      const id = `/api/sessions/${DEMO_ID}`;
+      const responses = await Promise.all([
+        app.request("/api/sessions"),
+        app.request(id),
+        app.request("/api/sessions", save),
+        app.request(id, { method: "DELETE", headers: { "X-Workspace-Id": WS_A } }),
+      ]);
+      return [...new Set(responses.map((r) => r.status))];
+    };
+    expect(await statusFor({ name: "NeonDbError" })).toEqual([503]);
+    expect(await statusFor({ name: "NeonDbError", code: "57014" })).toEqual([503]);
+    expect(await statusFor({ name: "NeonDbError", code: "53300" })).toEqual([503]);
+    expect(await statusFor({ name: "NeonDbError", code: "42P01" })).toEqual([500]);
+    expect(await statusFor({ name: "TypeError" })).toEqual([500]);
+  });
+
+  it("forbids caching of workspace-scoped responses", async () => {
+    const app = createSessionsApp(() => null);
+    for (const path of ["/api/sessions", "/api/sessions/health", `/api/sessions/${DEMO_ID}`]) {
+      expect((await app.request(path)).headers.get("Cache-Control")).toBe("private, no-store");
+    }
+  });
+
   it("returns 503 when DATABASE_URL is unconfigured", async () => {
     const app = createSessionsApp(() => null);
     const health = await app.request("/api/sessions/health");
@@ -361,7 +333,9 @@ describe("@c9/sessions-api", () => {
       databaseConfigured: false,
       provider: "none",
     });
-    expect((await app.request("/api/sessions")).status).toBe(503);
+    const list = await app.request("/api/sessions");
+    expect(list.status).toBe(503);
+    expect(await list.json()).toMatchObject({ detail: { code: "database_unconfigured" } });
     expect((await app.request(`/api/sessions/${DEMO_ID}`)).status).toBe(503);
     expect(
       (

@@ -6,17 +6,8 @@ import {
 } from "@c9/draft-engine";
 import { AlertTriangle, BarChart3 } from "lucide-react";
 import { memo, useMemo } from "react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import type { LolPlayerComfortRow, LolScoutingResponse } from "../api/types.ts";
-import { useThemePalette } from "../store/uiStore.ts";
+import { LazyPresenceChart } from "./LazyCharts.tsx";
 
 interface ScoutingMatrixProps {
   data: LolScoutingResponse | null;
@@ -55,7 +46,6 @@ export const ScoutingMatrix = memo(function ScoutingMatrix({
   onSideChange,
   onSelectChampion,
 }: ScoutingMatrixProps) {
-  const palette = useThemePalette();
   const game = getCurrentGame(series);
   const nextStep = historyMode ? null : getNextStep(series);
   const actionLabel = nextStep?.action === "BAN" ? "Ban" : "Pick";
@@ -274,31 +264,7 @@ export const ScoutingMatrix = memo(function ScoutingMatrix({
                   .join(", ")}`}
                 className="h-44 w-full"
               >
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chartData} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
-                    <CartesianGrid stroke={palette.chartGrid} strokeDasharray="3 3" vertical={false} />
-                    <XAxis
-                      dataKey="name"
-                      tick={{ fill: palette.chartAxis, fontSize: 10 }}
-                      interval={0}
-                      angle={-20}
-                      textAnchor="end"
-                      height={42}
-                    />
-                    <YAxis tick={{ fill: palette.chartAxis, fontSize: 10 }} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: palette.panel,
-                        border: `1px solid ${palette.lineStrong}`,
-                        borderRadius: "6px",
-                        fontSize: "12px",
-                        color: palette.ink,
-                      }}
-                    />
-                    <Bar dataKey="pickPct" name="Pick %" fill={palette.c9} radius={[3, 3, 0, 0]} isAnimationActive={false} />
-                    <Bar dataKey="banPct" name="Ban %" fill={palette.redSide} radius={[3, 3, 0, 0]} isAnimationActive={false} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <LazyPresenceChart data={chartData} />
               </div>
             </div>
 

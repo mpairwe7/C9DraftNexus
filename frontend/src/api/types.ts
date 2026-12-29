@@ -59,6 +59,7 @@ export interface WinProbEstimate {
   sampleSize: number;
   modelSource: string;
   cvBrierScore?: number | null;
+  baselineBrierScore?: number | null;
 }
 
 export interface RecommendResponse {
@@ -227,6 +228,14 @@ export interface ChampionPrior {
   comfortWinRate: number;
 }
 
+export interface SnapshotWinModel {
+  intercept: number;
+  wrDiffCoef: number;
+  gameNumberCoef: number;
+  cvBrierScore: number | null;
+  baselineBrierScore: number | null;
+}
+
 export interface DemoSnapshotPayload {
   teams: TeamMeta[];
   championCatalog: ChampionMeta[];
@@ -242,7 +251,7 @@ export interface DemoSnapshotPayload {
   championPriorsByOpponentSide: Record<string, Record<"ALL" | "BLUE" | "RED", Record<string, ChampionPrior>>>;
   opponentComfortGames: Record<string, Record<string, number>>;
   opponentComfortWinRates: Record<string, Record<string, number>>;
-  modelCvBrierScore: number | null;
+  winModel: SnapshotWinModel;
   dataSource: "snapshot";
   gridMode: string;
 }

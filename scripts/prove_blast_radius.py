@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -16,6 +17,7 @@ sys.path.insert(0, str(ROOT / "backend" / "src"))
 
 from c9_draftnexus.analytics.store import AnalyticsStore  # noqa: E402
 from c9_draftnexus.catalog import PATCH_WINDOWS, TEAMS  # noqa: E402
+from c9_draftnexus.config import settings  # noqa: E402
 from c9_draftnexus.draft_engine import (  # noqa: E402
     apply_draft_action,
     assert_series_invariants,
@@ -25,7 +27,9 @@ from c9_draftnexus.draft_engine import (  # noqa: E402
     get_fearless_locked_set,
     get_next_step,
     record_game_result_and_advance,
+    state_to_dict,
 )
+from c9_draftnexus.etl.export_frontend_snapshot import export_snapshot  # noqa: E402
 from c9_draftnexus.etl.sample_generator import generate_demo_archives  # noqa: E402
 from c9_draftnexus.etl.stream_ingest import ingest_jsonl_zst  # noqa: E402
 from c9_draftnexus.ml.recommender import DraftRecommender  # noqa: E402
@@ -275,6 +279,7 @@ def prove_vercel_csp_policy() -> str:
         "referrer-policy",
         "permissions-policy",
         "content-security-policy",
+        "cross-origin-opener-policy",
     }
     missing = sorted(required - set(headers_map))
     assert not missing, f"Missing vercel.json security headers: {missing}"
@@ -354,7 +359,87 @@ console.log("CSP_GUARD_HARNESS_OK");
     assert blocked_build.returncode != 0 and "blocked by vercel.json Content-Security-Policy" in combined, (
         f"Expected blocked vite build failure, rc={blocked_build.returncode}, out={combined}"
     )
-    return "PASS: 5 vercel.json /(.*) headers valid, connect-src 'self' enforced, CSP guard executed (blocked + control + opt-out + CLI build)."
+    return "PASS: 6 vercel.json /(.*) headers valid, connect-src 'self' enforced, CSP guard executed (blocked + control + opt-out + CLI build)."
+
+
+def prove_snapshot_matches_live() -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        fresh_path = Path(tmp) / "snapshot.json"
+        export_snapshot(settings.aggregates_dir, fresh_path)
+        fresh = json.loads(fresh_path.read_text(encoding="utf-8"))
+        committed = json.loads(
+            (ROOT / "frontend" / "src" / "api" / "demoSnapshot.json").read_text(encoding="utf-8")
+        )
+        for payload in (fresh, committed):
+            payload["initialRecommendations"].pop("computeMs")
+            payload["initialSimulation"].pop("computeMs")
+        stale = sorted(k for k in fresh.keys() | committed.keys() if fresh.get(k) != committed.get(k))
+        assert not stale, (
+            f"demoSnapshot.json is stale in {stale}; run "
+            "`uv run --directory backend python -m c9_draftnexus.etl.export_frontend_snapshot`"
+        )
+
+        store = AnalyticsStore(settings.aggregates_dir)
+        try:
+            recommender = DraftRecommender(store)
+            rng = random.Random(2026)
+            cases: list[dict[str, object]] = []
+            for opponent in ("TL", "FLY", "T1", "GENG"):
+                created = create_series(f"parity-{opponent}", "CLOUD9", opponent, store.get_champion_pool())
+                assert created.value is not None
+                state = created.value
+                while not state.completed:
+                    if len(get_current_game(state).actions) == 20:
+                        nxt = record_game_result_and_advance(state, rng.choice(["CLOUD9", opponent]))
+                    else:
+                        live = recommender.recommend(state, "CLOUD9", "14.22-14.24", 6)
+                        cases.append(
+                            {
+                                "state": state_to_dict(state),
+                                "blueWinProb": live.winProb.blueWinProb,
+                                "recs": [
+                                    [r.championId, r.score, r.evidence.wins, r.evidence.picks, r.evidence.bans]
+                                    for r in live.recommendations
+                                ],
+                            }
+                        )
+                        nxt = apply_draft_action(state, rng.choice(list(get_available_champions(state))))
+                    assert nxt.value is not None
+                    state = nxt.value
+        finally:
+            store.close()
+
+        cases_path = Path(tmp) / "cases.json"
+        cases_path.write_text(json.dumps(cases), encoding="utf-8")
+        harness = """
+import fs from "node:fs";
+import { computeSnapshotRecommendations } from "./src/api/demoSnapshot.ts";
+const cases = JSON.parse(fs.readFileSync(process.env.CASES_PATH, "utf8"));
+cases.forEach((c, i) => {
+  const snap = computeSnapshotRecommendations(c.state, "CLOUD9", "14.22-14.24", 6);
+  const got = snap.recommendations.map((r) => [r.championId, r.evidence.wins, r.evidence.picks, r.evidence.bans]);
+  const want = c.recs.map(([id, , ...counts]) => [id, ...counts]);
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`Case ${i}: ranking or evidence drift`);
+  snap.recommendations.forEach((r, k) => {
+    if (!(Math.abs(r.score - c.recs[k][1]) <= 0.02)) throw new Error(`Case ${i}: score drift on ${r.championId}`);
+  });
+  const gap = Math.abs(snap.winProb.blueWinProb - c.blueWinProb);
+  if (!(gap <= 0.0002)) throw new Error(`Case ${i}: win probability drift of ${gap}`);
+});
+console.log(`COMPARED=${cases.length}`);
+"""
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", harness],
+            cwd=str(ROOT / "frontend"),
+            env={**os.environ, "CASES_PATH": str(cases_path)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0 and f"COMPARED={len(cases)}" in proc.stdout, (
+            f"Live/snapshot parity failed: {proc.stderr or proc.stdout}"
+        )
+    return f"PASS: snapshot export is fresh; ranking, evidence and win probability match live across {len(cases)} draft states."
 
 
 def main() -> None:
@@ -365,7 +450,8 @@ def main() -> None:
     print("5. Design System Token Parity:", prove_design_system_token_parity())
     print("6. Neon Schema DDL Parity:", prove_neon_schema_parity())
     print("7. Vercel CSP & Build Guard:", prove_vercel_csp_policy())
-    print("BLAST RADIUS PROOF: ALL 7 INVARIANTS VERIFIED.")
+    print("8. Live/Snapshot Parity:", prove_snapshot_matches_live())
+    print("BLAST RADIUS PROOF: ALL 8 INVARIANTS VERIFIED.")
 
 
 if __name__ == "__main__":

@@ -159,7 +159,19 @@ class DraftRecommender:
         self._store = store
         self._model: LogisticRegression | None = None
         self.cv_brier_score: float | None = None
+        self.baseline_brier_score: float | None = None
         self._fit_win_model()
+
+    @property
+    def win_model_params(self) -> dict[str, float] | None:
+        if self._model is None:
+            return None
+        wr_diff_coef, game_number_coef = (float(c) for c in self._model.coef_[0])
+        return {
+            "intercept": float(self._model.intercept_[0]),
+            "wrDiffCoef": wr_diff_coef,
+            "gameNumberCoef": game_number_coef,
+        }
 
     def _fit_win_model(self) -> None:
         games = self._store.get_training_games()
@@ -177,6 +189,9 @@ class DraftRecommender:
             self._model = None
             self.cv_brier_score = None
             return
+
+        base_rate = float(np.mean(y_all))
+        self.baseline_brier_score = round(base_rate * (1.0 - base_rate), 4)
 
         unique_groups = len(set(groups.tolist()))
         class_min = min(int(np.sum(y_all == 0)), int(np.sum(y_all == 1)))
@@ -233,7 +248,7 @@ class DraftRecommender:
         if self._model is not None:
             feat = np.array([[wr_diff, (game_number - 1) / 4.0]])
             raw_blue = float(self._model.predict_proba(feat)[0, 1])
-            model_source = "sklearn_logreg_calibrated"
+            model_source = "sklearn_logreg"
         else:
             logit = 0.14 + wr_diff * 5.2
             raw_blue = 1.0 / (1.0 + math.exp(-logit))
@@ -247,6 +262,7 @@ class DraftRecommender:
             sampleSize=sample_size,
             modelSource=model_source,
             cvBrierScore=self.cv_brier_score,
+            baselineBrierScore=self.baseline_brier_score,
         )
 
     def recommend(

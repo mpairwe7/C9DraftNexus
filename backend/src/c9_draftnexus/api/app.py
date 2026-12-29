@@ -116,7 +116,7 @@ def create_app(
         allow_origins=settings.cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Workspace-Id"],
+        allow_headers=["Content-Type", "X-Workspace-Id", "Idempotency-Key"],
     )
 
     @application.middleware("http")
@@ -128,6 +128,8 @@ def create_app(
         response = await call_next(request)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.2f}"
+        if request.url.path.startswith("/api/sessions"):
+            response.headers["Cache-Control"] = "private, no-store"
         return response
 
     application.include_router(router)

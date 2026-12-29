@@ -3,7 +3,7 @@
 ## Repository Layout
 - `packages/draft-engine` — Pure TypeScript deterministic 20-step Bo5 Fearless state machine (zero runtime deps).
 - `services/sessions-api` — Vercel Hono serverless API backed by Neon PostgreSQL (`@neondatabase/serverless`, atomic HTTP transactions, `X-Workspace-Id` isolation).
-- `backend` — Python 3.12+ FastAPI service, semantic Python draft engine mirror, streaming `.jsonl.zst` GRID ETL, DuckDB/Parquet analytics store, Neon repository (`psycopg[binary]`), and calibrated scikit-learn recommender.
+- `backend` — Python 3.12+ FastAPI service, semantic Python draft engine mirror, streaming `.jsonl.zst` GRID ETL, DuckDB/Parquet analytics store, Neon repository (`psycopg[binary]`), and scikit-learn recommender.
 - `frontend` — React 19 + TypeScript + Vite + Tailwind CSS v4 + Zustand + TanStack Query + Recharts coach UI (`3`-layer design tokens, WCAG 2.2 AA).
 - `shared/fixtures/fearless-bo5-vectors.json` — Canonical cross-language parity fixtures.
 
@@ -20,6 +20,6 @@
 - Sessions API: `pnpm --filter @c9/sessions-api typecheck && pnpm --filter @c9/sessions-api build && pnpm --filter @c9/sessions-api test`
 - Backend: `uv run --directory backend pytest -v && uv run --directory backend ruff check src tests ../scripts`
 - Cross-language parity: `python3 scripts/check_parity.py`
-- Blast-radius proofs (7 invariants): `uv run --directory backend python ../scripts/prove_blast_radius.py`
+- Blast-radius proofs (8 invariants): `uv run --directory backend python ../scripts/prove_blast_radius.py`
 - Frontend: `pnpm --filter @c9/frontend typecheck && pnpm --filter @c9/frontend test && pnpm --filter @c9/frontend build`
 - Full suite: `bash scripts/verify_all.sh` (offline Python rerun: add `--no-sync` to `uv run`)

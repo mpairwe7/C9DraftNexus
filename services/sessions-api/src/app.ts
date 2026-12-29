@@ -6,7 +6,8 @@ import {
   type DraftSeriesState,
   type FearlessLockoutEntry,
 } from "@c9/draft-engine";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { SCHEMA_INDEX_SQL, SCHEMA_TABLE_SQL } from "./schema.ts";
 
@@ -89,6 +90,30 @@ function logDbError(context: string, err: unknown): void {
       ? err.code
       : "none";
   console.error(`${context} failed (${name}, code=${pgCode})`);
+}
+
+/** SQLSTATE classes for connection loss, exhausted resources, operator intervention and system errors. */
+const UNAVAILABLE_SQLSTATE_RE = /^(08|53|57|58)/;
+
+function isDatabaseUnavailable(err: unknown): boolean {
+  if (!(err instanceof Error) || err.name !== "NeonDbError") return false;
+  const code = "code" in err ? err.code : undefined;
+  // The Neon driver sets no SQLSTATE when the request never reached Postgres.
+  return typeof code !== "string" || UNAVAILABLE_SQLSTATE_RE.test(code);
+}
+
+function databaseError(c: Context, context: string, err: unknown, message: string) {
+  logDbError(context, err);
+  return isDatabaseUnavailable(err)
+    ? c.json({ detail: { message: "Database temporarily unavailable." } }, 503)
+    : c.json({ detail: { message } }, 500);
+}
+
+function databaseUnconfigured(c: Context) {
+  return c.json(
+    { detail: { code: "database_unconfigured", message: "Neon PostgreSQL is not configured." } },
+    503,
+  );
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -288,9 +313,13 @@ export function createSessionsApp(getRunner: () => SqlBatchRunner | null) {
     cors({
       origin: "*",
       allowMethods: ["GET", "POST", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type", "X-Workspace-Id"],
+      allowHeaders: ["Content-Type", "X-Workspace-Id", "Idempotency-Key"],
     }),
   );
+  app.use("*", async (c, next) => {
+    c.header("Cache-Control", "private, no-store");
+    await next();
+  });
 
   let schemaPromise: Promise<void> | null = null;
 
@@ -316,7 +345,7 @@ export function createSessionsApp(getRunner: () => SqlBatchRunner | null) {
   app.get("/", async (c) => {
     const runBatch = getRunner();
     if (!runBatch) {
-      return c.json({ detail: { message: "Neon PostgreSQL is not configured." } }, 503);
+      return databaseUnconfigured(c);
     }
     const workspaceId = resolveReadWorkspace(c.req.header("X-Workspace-Id"));
     if (!workspaceId) {
@@ -368,15 +397,14 @@ export function createSessionsApp(getRunner: () => SqlBatchRunner | null) {
         storage: "neon_postgres",
       });
     } catch (err) {
-      logDbError("GET /api/sessions", err);
-      return c.json({ detail: { message: "Database query failed." } }, 500);
+      return databaseError(c, "GET /api/sessions", err, "Database query failed.");
     }
   });
 
   app.get("/:id", async (c) => {
     const runBatch = getRunner();
     if (!runBatch) {
-      return c.json({ detail: { message: "Neon PostgreSQL is not configured." } }, 503);
+      return databaseUnconfigured(c);
     }
     const workspaceId = resolveReadWorkspace(c.req.header("X-Workspace-Id"));
     if (!workspaceId) {
@@ -415,15 +443,19 @@ export function createSessionsApp(getRunner: () => SqlBatchRunner | null) {
           500,
         );
       }
-      logDbError("GET /api/sessions/:id", err);
-      return c.json({ detail: { message: "Database query failed." } }, 500);
+      return databaseError(c, "GET /api/sessions/:id", err, "Database query failed.");
     }
   });
 
-  app.post("/", async (c) => {
+  const limitBody = bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: (c) => c.json({ detail: { message: "Request body exceeds 128 KB limit." } }, 413),
+  });
+
+  app.post("/", limitBody, async (c) => {
     const runBatch = getRunner();
     if (!runBatch) {
-      return c.json({ detail: { message: "Neon PostgreSQL is not configured." } }, 503);
+      return databaseUnconfigured(c);
     }
     const workspaceId = resolveWriteWorkspace(c.req.header("X-Workspace-Id"));
     if (!workspaceId) {
@@ -433,19 +465,14 @@ export function createSessionsApp(getRunner: () => SqlBatchRunner | null) {
       );
     }
 
-    let rawText: string;
-    try {
-      rawText = await c.req.text();
-    } catch {
-      return c.json({ detail: { message: "Invalid JSON payload." } }, 400);
-    }
-    if (new TextEncoder().encode(rawText).byteLength > MAX_BODY_BYTES) {
-      return c.json({ detail: { message: "Request body exceeds 128 KB limit." } }, 413);
+    const id = c.req.header("Idempotency-Key") ?? crypto.randomUUID();
+    if (!UUID_RE.test(id)) {
+      return c.json({ detail: { message: "Idempotency-Key must be a lowercase UUID." } }, 400);
     }
 
     let body: Record<string, unknown>;
     try {
-      const parsed: unknown = JSON.parse(rawText);
+      const parsed: unknown = await c.req.json();
       if (!isPlainObject(parsed)) {
         return c.json({ detail: { message: "Request body must be a JSON object." } }, 400);
       }
@@ -523,11 +550,10 @@ export function createSessionsApp(getRunner: () => SqlBatchRunner | null) {
     }
 
     const game = getCurrentGame(body.state);
-    const id = crypto.randomUUID().toLowerCase();
     const stateJson = JSON.stringify(body.state);
     try {
       await ensureSchema(runBatch);
-      const [, , insertedRows = []] = await runBatch([
+      const [, , , savedRows = []] = await runBatch([
         STATEMENT_TIMEOUT_QUERY,
         { text: "SELECT pg_advisory_xact_lock(hashtext($1))", values: [workspaceId] },
         {
@@ -553,9 +579,7 @@ export function createSessionsApp(getRunner: () => SqlBatchRunner | null) {
             WHERE (
               SELECT COUNT(*) FROM draft_sessions WHERE workspace_id = $2
             ) < $13
-            RETURNING id, workspace_id, title, opponent_id, patch_window, coach_notes,
-                      game_number, team_a_wins, team_b_wins, fearless_lockout_count,
-                      series_completed, state_json, created_at, updated_at
+            ON CONFLICT (id) DO NOTHING
           `,
           values: [
             id,
@@ -573,25 +597,42 @@ export function createSessionsApp(getRunner: () => SqlBatchRunner | null) {
             MAX_SESSIONS_PER_WORKSPACE,
           ],
         },
+        {
+          text: `
+            SELECT id, workspace_id, title, opponent_id, patch_window, coach_notes,
+                   game_number, team_a_wins, team_b_wins, fearless_lockout_count,
+                   series_completed, state_json, created_at, updated_at,
+                   (workspace_id = $2 AND title = $3 AND patch_window = $4
+                     AND coach_notes = $5 AND state_json = $6::jsonb) AS same_request
+            FROM draft_sessions
+            WHERE id = $1::uuid
+          `,
+          values: [id, workspaceId, title, patchWindow, coachNotes, stateJson],
+        },
       ]);
-      const row = insertedRows[0];
+      const row = savedRows[0];
       if (!row) {
         return c.json(
           { detail: { message: "Workspace session limit reached (50 max)." } },
           429,
         );
       }
+      if (!row.same_request) {
+        return c.json(
+          { detail: { message: "Idempotency-Key was already used for a different draft." } },
+          422,
+        );
+      }
       return c.json(toDetail(row), 201);
     } catch (err) {
-      logDbError("POST /api/sessions", err);
-      return c.json({ detail: { message: "Database write failed." } }, 500);
+      return databaseError(c, "POST /api/sessions", err, "Database write failed.");
     }
   });
 
   app.delete("/:id", async (c) => {
     const runBatch = getRunner();
     if (!runBatch) {
-      return c.json({ detail: { message: "Neon PostgreSQL is not configured." } }, 503);
+      return databaseUnconfigured(c);
     }
     const workspaceId = resolveWriteWorkspace(c.req.header("X-Workspace-Id"));
     if (!workspaceId) {
@@ -634,8 +675,7 @@ export function createSessionsApp(getRunner: () => SqlBatchRunner | null) {
       }
       return c.json({ deleted: true, id });
     } catch (err) {
-      logDbError("DELETE /api/sessions/:id", err);
-      return c.json({ detail: { message: "Database delete failed." } }, 500);
+      return databaseError(c, "DELETE /api/sessions/:id", err, "Database delete failed.");
     }
   });
 

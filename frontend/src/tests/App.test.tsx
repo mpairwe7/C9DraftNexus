@@ -9,6 +9,7 @@ import {
   listDraftSessions,
   saveDraftSession,
 } from "../api/sessions.ts";
+import { retryLiveApi } from "../api/client.ts";
 import { createVetoState } from "../api/valorantVeto.ts";
 import {
   computeSnapshotRecommendations,
@@ -108,7 +109,7 @@ describe("C9 DraftNexus UI", () => {
     });
   });
 
-  it("scores snapshot ban counters against ally picks and omits logistic cvBrierScore", () => {
+  it("scores snapshot ban counters against ally picks and reports the win model's measured skill", () => {
     const pool = DEMO_SNAPSHOT.championCatalog.map((c) => c.championId);
     const buildToBan2 = (blueTop: string, redJng: string) => {
       const seq = [
@@ -135,7 +136,8 @@ describe("C9 DraftNexus UI", () => {
 
     const redDive = buildToBan2("Sion", "JarvanIV");
     const redDiveRecs = computeSnapshotRecommendations(redDive, "CLOUD9", "14.22-14.24", 60);
-    expect(redDiveRecs.winProb.cvBrierScore).toBeNull();
+    const { cvBrierScore, baselineBrierScore } = DEMO_SNAPSHOT.winModel;
+    expect(redDiveRecs.winProb).toMatchObject({ cvBrierScore, baselineBrierScore });
     expect(redDiveRecs.recommendations.find((r) => r.championId === "Poppy")?.counterBonus).toBe(0);
 
     const blueDive = buildToBan2("Camille", "Skarner");
@@ -150,7 +152,7 @@ describe("C9 DraftNexus UI", () => {
     }
     const completeRecs = computeSnapshotRecommendations(finished, "CLOUD9", "14.22-14.24", 6);
     expect(completeRecs.nextStepIndex).toBeNull();
-    expect(completeRecs.winProb.cvBrierScore).toBeNull();
+    expect(completeRecs.winProb).toMatchObject({ cvBrierScore, baselineBrierScore });
   });
 
   it("never labels retained Ascent scouting data as Bind", () => {
@@ -189,6 +191,23 @@ describe("C9 DraftNexus UI", () => {
     );
     expect(screen.getByText(/Cloud9 Anti-Strat Playbook · SEN on Ascent/i)).toBeInTheDocument();
     expect(screen.getByLabelText("Operator sightline heatmap on Ascent")).toBeInTheDocument();
+  });
+
+  it("cancels a recommendation request once the draft has moved on", async () => {
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.includes("/draft/recommend") && init?.signal) signals.push(init.signal);
+        return new Promise(() => {});
+      }),
+    );
+    retryLiveApi();
+    renderApp();
+    await waitFor(() => expect(signals).toHaveLength(1));
+    act(() => useDraftStore.getState().applyAction("Rumble"));
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals.map((s) => s.aborted)).toEqual([true, false]);
   });
 
   it("keys cached recommendations by Fearless lockout identities after Reset", async () => {

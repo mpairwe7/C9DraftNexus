@@ -133,13 +133,23 @@ def test_evidence_side_and_counts_match_and_target_team_validated(
         rec.recommend(state, target_team_id="GENG", patch_window="14.22-14.24", top_k=6)
 
 
-def test_cv_brier_score_is_calibrated_and_finite(
+def test_win_model_reports_skill_against_base_rate_guessing(
     services: tuple[AnalyticsStore, DraftRecommender],
 ) -> None:
-    _, rec = services
+    store, rec = services
     assert rec.cv_brier_score is not None
     assert math.isfinite(rec.cv_brier_score)
     assert 0.0 < rec.cv_brier_score < 0.30
+
+    wins = [g["winner_team_id"] == g["blue_team_id"] for g in store.get_training_games()]
+    base_rate = sum(wins) / len(wins)
+    assert rec.baseline_brier_score == pytest.approx(base_rate * (1 - base_rate), abs=5e-5)
+
+    created = create_series("skill", "CLOUD9", "TL", store.get_champion_pool(), blue_team_id="CLOUD9")
+    assert created.value is not None
+    win_prob = rec.recommend(created.value, target_team_id="CLOUD9").winProb
+    assert win_prob.cvBrierScore == rec.cv_brier_score
+    assert win_prob.baselineBrierScore == rec.baseline_brier_score
 
 
 def test_opponent_turn_queries_acting_team_and_opponent_evidence(

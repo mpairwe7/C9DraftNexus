@@ -25,7 +25,7 @@ flowchart TD
     UI --> SessionsAPI
     SessionsAPI --> Neon
     UI --> API
-    UI -. network/5xx/404 fallback .-> Snap
+    UI -. API missing or down .-> Snap
     API --> EnginePY
     API --> Rec
     API --> Store
@@ -40,12 +40,13 @@ flowchart TD
 ## Module Boundaries
 
 - `packages/draft-engine` — Zero-dependency pure TypeScript 20-step Bo5 Fearless state machine (`createSeries`, `applyDraftAction`, `undoLastAction`, `swapCurrentGameSides`, `recordGameResultAndAdvance`, `assertSeriesInvariants`).
-- `services/sessions-api` — Vercel Hono serverless API (`@neondatabase/serverless`) using atomic `client.transaction(...)` batches for `SET LOCAL statement_timeout = 5000`, `pg_advisory_xact_lock`, and conditional workspace-quota inserts (`50` max per `X-Workspace-Id`, `public-demo` read-only with `403` on delete). DDL in `src/schema.ts` is byte-normalized identical to `backend/sql/001_draft_sessions.sql` (Invariant #6).
+- `services/sessions-api` — Vercel Hono serverless API (`@neondatabase/serverless`) using atomic `client.transaction(...)` batches for `SET LOCAL statement_timeout = 5000`, `pg_advisory_xact_lock`, and conditional workspace-quota inserts (`50` max per `X-Workspace-Id`, `public-demo` read-only with `403` on delete). An optional `Idempotency-Key` becomes the row id, so retried saves are stored once. Lost connections and timeouts return `503`, which tells the client to save locally. Tests run the real SQL on PGlite. DDL in `src/schema.ts` is byte-normalized identical to `backend/sql/001_draft_sessions.sql` (Invariant #6).
 - `backend/src/c9_draftnexus/draft_engine.py` — Exact Python mirror verified against `shared/fixtures/fearless-bo5-vectors.json` via `scripts/check_parity.py`.
 - `backend/src/c9_draftnexus/db/neon.py` — `psycopg[binary]` Neon repository enforcing workspace isolation, strict lowercase UUIDs, `SET LOCAL statement_timeout = 5000` (PgBouncer-safe), advisory-locked quota checks, and Fearless invariant validation on read.
 - `backend/src/c9_draftnexus/etl/` — `stream_ingest.py` streams `.jsonl.zst` through `zstandard.ZstdDecompressor().stream_reader`, skips and counts malformed lines without crashing, upserts idempotently via chunked `_bulk_upsert`, and writes ZSTD-compressed Parquet files. `grid_client.py` wraps GRID Central Data + Series State GraphQL with clean demo fallback when `C9_GRID_API_KEY` is absent.
 - `backend/src/c9_draftnexus/analytics/` — `store.py` loads Parquet aggregates into an in-memory DuckDB connection guarded by a `threading.Lock()` and bounded 128-entry `OrderedDict` LRU cache keyed on valid teams. `valorant.py` builds map win-rate splits, Operator tendencies (buy rate, FK/FD, zone sightlines), and utility efficiency metrics.
 - `backend/src/c9_draftnexus/ml/recommender.py` — Filters candidate champions strictly through `get_available_champions(state)`. Fits `LogisticRegression(alpha=1.0)` on `[win_rate_diff, game_progress]` for Blue-side win probability. Queries acting team vs acting opponent on every turn, scores `BAN` actions against the opponent's opposite side (`opp_side`) with ally-protection counter edges and `PICK` actions against the acting team's side, reporting matching `sampleSize == evidence.picks` and `teamId`/`opponentId` parity with Laplace/empirical-Bayes shrinkage (`prior_n=6`, shrinking `base_wr` toward `0.5` and `side_wr`/`opp_wr`/`team_wr` toward `base_wr`).
+- `frontend/src/api/client.ts` — Calls the live API when it exists and the embedded snapshot otherwise. A missing route (`404`, `405`, or HTML) switches to the snapshot until the user retries. An outage pauses live calls for 30 seconds. The snapshot scores drafts with the coefficients exported from the fitted Python model, and Invariant #8 fails if the committed snapshot is stale or the two modes disagree on the default `14.22-14.24` window. The snapshot has no per-patch data, so a single-patch filter still uses the full window offline, and the recommendations panel marks this with `*`.
 - `frontend/` — React 19 tactical coach workstation using a 3-layer Tailwind CSS v4 design token system (`dark`, `light`, `high-contrast`, `100` synchronized tokens across all `25` palette keys, `0` raw hex across `13` TSX files), allowlist-validated `loadSavedSession` and store setters, build-time `vercel.json` CSP `connect-src` guard (`src/api/config.ts` + `vite.config.ts`), Bo5 game history tabs, Fearless Comfort Pinch alerts, What-If counterfactual previews, interactive 7-map VALORANT Bo3 Veto (`src/api/valorantVeto.ts`), `SavedSessionsPanel` with `/?session=<uuid>` deep-links, `Copy Link`, and `Print / PDF`.
 
 ## Fearless Bo5 Rules Contract

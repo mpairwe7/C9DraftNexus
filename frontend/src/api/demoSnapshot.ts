@@ -17,6 +17,7 @@ import type {
   Role,
   SimulateResponse,
   ValorantScoutingResponse,
+  WinProbEstimate,
 } from "./types.ts";
 
 export const DEMO_SNAPSHOT = rawSnapshot as unknown as DemoSnapshotPayload;
@@ -115,7 +116,8 @@ function lookupPriors(opponentId: string, side: "ALL" | "BLUE" | "RED"): Record<
 export function estimateBlueWinProbFromPicks(
   bluePicks: readonly string[],
   redPicks: readonly string[],
-  opponentId = "TL",
+  opponentId: string,
+  gameNumber: number,
 ): number {
   const priors = lookupPriors(opponentId, "ALL");
   const blueVals = bluePicks.map((id) => {
@@ -128,9 +130,35 @@ export function estimateBlueWinProbFromPicks(
   });
   const bAvg = blueVals.length ? blueVals.reduce((a, b) => a + b, 0) / blueVals.length : 0.5;
   const rAvg = redVals.length ? redVals.reduce((a, b) => a + b, 0) / redVals.length : 0.5;
-  const logit = 0.14 + (bAvg - rAvg) * 5.2;
+  const { intercept, wrDiffCoef, gameNumberCoef } = DEMO_SNAPSHOT.winModel;
+  const logit = intercept + wrDiffCoef * (bAvg - rAvg) + gameNumberCoef * ((gameNumber - 1) / 4);
   const rawBlue = 1 / (1 + Math.exp(-logit));
   return Math.round(Math.max(0.05, Math.min(0.95, rawBlue)) * 10000) / 10000;
+}
+
+function snapshotWinProb(state: DraftSeriesState, opponentId: string): WinProbEstimate {
+  const game = getCurrentGame(state);
+  const blueWinProb = estimateBlueWinProbFromPicks(
+    game.bluePicks,
+    game.redPicks,
+    opponentId,
+    game.gameNumber,
+  );
+  return {
+    blueWinProb,
+    redWinProb: Math.round((1 - blueWinProb) * 10000) / 10000,
+    deltaFromNeutral: Math.round((blueWinProb - 0.5) * 10000) / 10000,
+    sampleSize: DEMO_SNAPSHOT.initialRecommendations.winProb.sampleSize,
+    modelSource: "sklearn_logreg",
+    cvBrierScore: DEMO_SNAPSHOT.winModel.cvBrierScore,
+    baselineBrierScore: DEMO_SNAPSHOT.winModel.baselineBrierScore,
+  };
+}
+
+/** True when cross-validation shows the model does no better than always guessing the base rate. */
+export function winModelLacksSkill(winProb: WinProbEstimate): boolean {
+  const { cvBrierScore: cv, baselineBrierScore: baseline } = winProb;
+  return typeof cv === "number" && typeof baseline === "number" && cv >= baseline;
 }
 
 export function getSnapshotLolScouting(
@@ -217,7 +245,7 @@ export function computeSnapshotRecommendations(
   const oppSide = activeSide === "BLUE" ? "RED" : "BLUE";
   const evidenceSide = next?.action === "BAN" ? oppSide : activeSide;
   const priors = lookupPriors(seriesOpponentId, evidenceSide);
-  const blueWinProb = estimateBlueWinProbFromPicks(game.bluePicks, game.redPicks, seriesOpponentId);
+  const winProb = snapshotWinProb(state, seriesOpponentId);
 
   if (!next || available.length === 0) {
     return {
@@ -225,14 +253,7 @@ export function computeSnapshotRecommendations(
       nextSide: null,
       nextAction: null,
       nextTeamId: null,
-      winProb: {
-        blueWinProb,
-        redWinProb: Math.round((1 - blueWinProb) * 10000) / 10000,
-        deltaFromNeutral: Math.round((blueWinProb - 0.5) * 10000) / 10000,
-        sampleSize: DEMO_SNAPSHOT.initialRecommendations.winProb.sampleSize,
-        modelSource: "snapshot_empirical_bayes",
-        cvBrierScore: null,
-      },
+      winProb,
       recommendations: [],
       availableCount: available.length,
       fearlessLockedCount: state.fearlessLockouts.length,
@@ -350,14 +371,7 @@ export function computeSnapshotRecommendations(
     nextSide: next.side,
     nextAction: next.action,
     nextTeamId: next.teamId,
-    winProb: {
-      blueWinProb,
-      redWinProb: Math.round((1 - blueWinProb) * 10000) / 10000,
-      deltaFromNeutral: Math.round((blueWinProb - 0.5) * 10000) / 10000,
-      sampleSize: DEMO_SNAPSHOT.initialRecommendations.winProb.sampleSize,
-      modelSource: "snapshot_empirical_bayes",
-      cvBrierScore: null,
-    },
+    winProb,
     recommendations: items.slice(0, topK),
     availableCount: available.length,
     fearlessLockedCount: state.fearlessLockouts.length,
@@ -403,7 +417,7 @@ export function computeSnapshotSimulation(state: DraftSeriesState, iterations = 
     };
   });
 
-  const blueWinProb = estimateBlueWinProbFromPicks(game.bluePicks, game.redPicks, state.teamBId);
+  const { blueWinProb } = snapshotWinProb(state, state.teamBId);
   const teamAIsBlue = game.blueTeamId === state.teamAId;
   const currentAWinProb = teamAIsBlue ? blueWinProb : 1 - blueWinProb;
   const poolEdge = Math.max(-0.08, Math.min(0.08, (aComfortRemaining - bComfortRemaining) * 0.008));
@@ -472,6 +486,11 @@ export function buildSnapshotBrief(
     `- Series Score: **${state.teamAId} ${state.teamAWins} – ${state.teamBWins} ${state.teamBId}**`,
     `- Current Game: **Game ${game.gameNumber}** (\`${game.blueTeamId}\` Blue vs \`${game.redTeamId}\` Red)`,
     `- Live Win Probability: **${game.blueTeamId} ${(recs.winProb.blueWinProb * 100).toFixed(1)}%** vs **${game.redTeamId} ${(recs.winProb.redWinProb * 100).toFixed(1)}%**`,
+    ...(winModelLacksSkill(recs.winProb)
+      ? [
+          `- Model caution: no measured skill over always guessing the base rate (cross-validated Brier ${recs.winProb.cvBrierScore?.toFixed(3)} vs ${recs.winProb.baselineBrierScore?.toFixed(3)}; lower is better)`,
+        ]
+      : []),
     `- Projected Bo5 Win Odds: **${state.teamAId} ${(sim.teamASeriesWinProb * 100).toFixed(1)}%** (E[games]=${sim.expectedGames})`,
     "",
     `## Fearless Lockouts (${state.fearlessLockouts.length})`,

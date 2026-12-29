@@ -51,7 +51,7 @@ Draft recommendations and scouting run zero-config without any database. To enab
 neon link --project-id <YOUR_NEON_PROJECT_ID> --no-config -y
 neon env pull -e DATABASE_URL -e DATABASE_URL_UNPOOLED --file .env
 ```
-The FastAPI backend (`psycopg[binary]`) and Vercel Hono serverless service (`services/sessions-api`, `@neondatabase/serverless`) keep their DDL synchronized with [`backend/sql/001_draft_sessions.sql`](backend/sql/001_draft_sessions.sql) (enforced by `scripts/prove_blast_radius.py`) and lazily initialize the table if absent when `DATABASE_URL` is configured. Sessions are scoped per browser via the `X-Workspace-Id` header (`50` max per workspace, `128 KB` body limit) alongside a shared read-only `public-demo` showcase row, and gracefully fall back to browser `localStorage` when the database is unconfigured or `/api/sessions` is unreachable. For private multi-team deployments, replace header-based workspace scoping with authenticated sessions and PostgreSQL Row-Level Security (RLS).
+The FastAPI backend (`psycopg[binary]`) and Vercel Hono serverless service (`services/sessions-api`, `@neondatabase/serverless`) keep their DDL synchronized with [`backend/sql/001_draft_sessions.sql`](backend/sql/001_draft_sessions.sql) (enforced by `scripts/prove_blast_radius.py`) and lazily initialize the table if absent when `DATABASE_URL` is configured. Sessions are scoped per browser via the `X-Workspace-Id` header (`50` max per workspace, `128 KB` body limit) alongside a shared read-only `public-demo` showcase row, and gracefully fall back to browser `localStorage` when the database is unconfigured, down, or `/api/sessions` is unreachable. `POST /api/sessions` accepts an `Idempotency-Key` (lowercase UUID) that becomes the draft's id, so a repeated save is stored once. For private multi-team deployments, replace header-based workspace scoping with authenticated sessions and PostgreSQL Row-Level Security (RLS).
 
 ### 3. Optional: Regenerate Local Demo Archives & Parquet Aggregates
 ```bash
@@ -72,8 +72,8 @@ Or run the committed JetBrains configurations (`Backend FastAPI`, `Frontend Vite
 ### 5. Verify Everything
 ```bash
 bash scripts/verify_all.sh
-uv run --directory backend python ../scripts/prove_blast_radius.py
 ```
+This runs every suite, the production build, and the 8 blast-radius proofs. To also run the Python session repository's SQL, set `C9_TEST_DATABASE_URL` to a disposable PostgreSQL database first. CI does this against PostgreSQL 17.
 
 ## Documentation
 

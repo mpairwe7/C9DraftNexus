@@ -23,7 +23,7 @@ import {
 import type { ThemePalette } from "../design/tokens.ts";
 import { useThemePalette } from "../store/uiStore.ts";
 
-interface ValorantScoutingViewProps {
+export interface ValorantScoutingViewProps {
   data: ValorantScoutingResponse | null;
   loading: boolean;
   selectedMap: string;

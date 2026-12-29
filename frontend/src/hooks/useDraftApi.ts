@@ -27,7 +27,7 @@ export function useRecommendationsQuery(series: DraftSeriesState, patchWindow: s
       lockoutKey,
       patchWindow,
     ],
-    queryFn: () => fetchRecommendations(series, "CLOUD9", patchWindow, 6),
+    queryFn: ({ signal }) => fetchRecommendations(series, "CLOUD9", patchWindow, 6, signal),
     placeholderData: keepPreviousData,
     staleTime: 10_000,
     enabled,
@@ -51,7 +51,8 @@ export function useLolScoutingQuery(
 ) {
   return useQuery({
     queryKey: ["scouting", "lol", opponentId, side, gameNumber, patchWindow],
-    queryFn: () => fetchLolScouting("CLOUD9", opponentId, side, gameNumber, patchWindow),
+    queryFn: ({ signal }) =>
+      fetchLolScouting("CLOUD9", opponentId, side, gameNumber, patchWindow, signal),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     enabled,
@@ -62,7 +63,7 @@ export function useValorantScoutingQuery(opponentId: string, mapName: string, en
   const setTelemetry = useDraftStore((s) => s.setTelemetry);
   const query = useQuery({
     queryKey: ["scouting", "valorant", opponentId, mapName],
-    queryFn: () => fetchValorantScouting("CLOUD9", opponentId, mapName),
+    queryFn: ({ signal }) => fetchValorantScouting("CLOUD9", opponentId, mapName, signal),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     enabled,
@@ -92,7 +93,7 @@ export function useSimulationQuery(series: DraftSeriesState, patchWindow: string
       patchWindow,
       seed,
     ],
-    queryFn: () => fetchSimulation(series, patchWindow, 400, seed),
+    queryFn: ({ signal }) => fetchSimulation(series, patchWindow, 400, seed, signal),
     placeholderData: keepPreviousData,
     staleTime: 15_000,
     enabled,

@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 SCHEMA_PATH = Path(__file__).resolve().parents[3] / "sql" / "001_draft_sessions.sql"
 PUBLIC_DEMO_WORKSPACE = "public-demo"
 MAX_SESSIONS_PER_WORKSPACE = 50
-UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 DeleteOutcome = Literal["deleted", "not_found", "forbidden"]
 
 
@@ -30,6 +30,10 @@ class WorkspaceQuotaError(Exception):
 
 
 class SessionIntegrityError(Exception):
+    pass
+
+
+class IdempotencyConflictError(Exception):
     pass
 
 
@@ -49,6 +53,7 @@ class DraftSessionRepository(Protocol):
     def create_session(
         self,
         *,
+        session_id: uuid.UUID,
         workspace_id: str,
         title: str,
         opponent_id: str,
@@ -66,7 +71,7 @@ class DraftSessionRepository(Protocol):
 
 
 def _parse_uuid(session_id: str) -> uuid.UUID:
-    if not UUID_RE.match(session_id):
+    if not UUID_RE.fullmatch(session_id):
         raise ValueError("Invalid session UUID.")
     return uuid.UUID(session_id)
 
@@ -222,6 +227,7 @@ class NeonDraftSessionRepository:
     def create_session(
         self,
         *,
+        session_id: uuid.UUID,
         workspace_id: str,
         title: str,
         opponent_id: str,
@@ -236,11 +242,27 @@ class NeonDraftSessionRepository:
     ) -> DraftSessionDetail:
         if not self._schema_ready:
             self.ensure_schema()
-        uid = uuid.uuid4()
         payload = json.dumps(state.model_dump())
         with self._connect() as conn, conn.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout = 5000")
             cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (workspace_id,))
+            cur.execute(
+                """
+                SELECT id, workspace_id, title, opponent_id, patch_window, coach_notes,
+                       game_number, team_a_wins, team_b_wins, fearless_lockout_count,
+                       series_completed, state_json, created_at, updated_at,
+                       (workspace_id = %s AND title = %s AND patch_window = %s
+                         AND coach_notes = %s AND state_json = %s::jsonb) AS same_request
+                FROM draft_sessions
+                WHERE id = %s
+                """,
+                (workspace_id, title, patch_window, coach_notes, payload, session_id),
+            )
+            saved = cur.fetchone()
+            if saved is not None:
+                if not saved["same_request"]:
+                    raise IdempotencyConflictError
+                return _row_to_detail(saved)
             cur.execute(
                 "SELECT COUNT(*)::int AS cnt FROM draft_sessions WHERE workspace_id = %s",
                 (workspace_id,),
@@ -257,12 +279,13 @@ class NeonDraftSessionRepository:
                   series_completed, state_json
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                ON CONFLICT (id) DO NOTHING
                 RETURNING id, workspace_id, title, opponent_id, patch_window, coach_notes,
                           game_number, team_a_wins, team_b_wins, fearless_lockout_count,
                           series_completed, state_json, created_at, updated_at
                 """,
                 (
-                    uid,
+                    session_id,
                     workspace_id,
                     title,
                     opponent_id,
@@ -279,7 +302,8 @@ class NeonDraftSessionRepository:
             row = cur.fetchone()
             conn.commit()
         if row is None:
-            raise RuntimeError("Insert returned no row.")
+            # The lock covers this workspace, so only another workspace can have just taken this id.
+            raise IdempotencyConflictError
         return _row_to_detail(row)
 
     def delete_session(self, session_id: str, *, workspace_id: str) -> tuple[DeleteOutcome, str]:

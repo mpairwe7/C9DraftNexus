@@ -60,3 +60,22 @@ def test_valorant_scouting_operator_and_utility(analytics_store: AnalyticsStore)
     for row in val.utilityEfficiency:
         assert row.roundsSampled == val.totalRounds
         assert math.isfinite(row.delta)
+
+
+def test_identical_scouting_queries_return_identical_rows(analytics_store: AnalyticsStore) -> None:
+    def scout(store: AnalyticsStore) -> list[object]:
+        lol = [
+            store.get_lol_scouting("CLOUD9", opp, side=side).model_dump()
+            for opp in ("TL", "FLY", "T1", "GENG")
+            for side in ("ALL", "BLUE", "RED")
+        ]
+        val = [store.get_valorant_scouting("CLOUD9", opp).model_dump() for opp in ("SEN", "G2", "NRG")]
+        return [*lol, *val]
+
+    first = scout(analytics_store)
+    for _ in range(4):
+        fresh = AnalyticsStore(analytics_store.aggregates_dir)
+        try:
+            assert scout(fresh) == first
+        finally:
+            fresh.close()

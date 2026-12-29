@@ -317,7 +317,7 @@ class AnalyticsStore:
                   {side_clause}
                   {game_clause}
                 GROUP BY champion_id
-                ORDER BY (picks + bans) DESC, picks DESC
+                ORDER BY (picks + bans) DESC, picks DESC, champion_id
                 """,
                 params,
             ).fetchall()
@@ -328,7 +328,7 @@ class AnalyticsStore:
                 WHERE patch IN ({patch_placeholders}) AND team_id = ? {side_clause} {game_clause}
                 GROUP BY player_name, role, champion_id
                 HAVING COUNT(*) >= 1
-                ORDER BY games DESC, wins DESC
+                ORDER BY games DESC, wins DESC, player_name, role, champion_id
                 LIMIT 25
                 """,
                 params,
